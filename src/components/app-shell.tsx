@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DOMAIN_ROLE_LABELS, useDemoWorkspace } from "./demo-provider";
+import {
+  DOMAIN_ROLE_LABELS,
+  useDemoWorkspace,
+  type AuthActionResult,
+} from "./demo-provider";
 import {
   AlertIcon,
   BrandMarkIcon,
@@ -35,18 +39,57 @@ function getInitials(name: string): string {
     .join("");
 }
 
+export function resolveUnauthenticatedRedirectTarget(options: {
+  readonly pathname: string | null;
+  readonly sessionExpired: boolean;
+  readonly isExplicitSignOut: boolean;
+}): string | null {
+  if (options.isExplicitSignOut) {
+    return null;
+  }
+  const params = new URLSearchParams();
+  if (options.pathname && options.pathname !== "/") {
+    params.set("next", options.pathname);
+  }
+  if (options.sessionExpired) {
+    params.set("reason", "expired");
+  }
+  const query = params.toString();
+  return query ? `/login?${query}` : "/login";
+}
+
 export async function performSignOutNavigation(deps: {
   readonly closeMenus: () => void;
-  readonly signOut: () => Promise<void>;
+  readonly markExplicitSignOut: (active: boolean) => void;
+  readonly signOut: () => Promise<AuthActionResult>;
   readonly router: {
     replace: (href: string) => void;
     refresh: () => void;
   };
-}): Promise<void> {
+}): Promise<AuthActionResult> {
   deps.closeMenus();
-  await deps.signOut();
+  deps.markExplicitSignOut(true);
+
+  let result: AuthActionResult;
+  try {
+    result = await deps.signOut();
+  } catch {
+    deps.markExplicitSignOut(false);
+    return {
+      ok: false,
+      error:
+        "Gagal keluar dari akun. Sesi Anda mungkin masih aktif — coba kembali beberapa saat lagi.",
+    };
+  }
+
+  if (!result.ok) {
+    deps.markExplicitSignOut(false);
+    return result;
+  }
+
   deps.router.replace("/login");
   deps.router.refresh();
+  return result;
 }
 
 export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
@@ -69,19 +112,19 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);
+  const explicitSignOutRef = useRef(false);
 
   // Redirect unauthenticated users safely to /login and workspace-less users to /onboarding
   useEffect(() => {
     if (sessionStatus === "unauthenticated") {
-      const params = new URLSearchParams();
-      if (pathname && pathname !== "/") {
-        params.set("next", pathname);
+      const target = resolveUnauthenticatedRedirectTarget({
+        pathname,
+        sessionExpired,
+        isExplicitSignOut: explicitSignOutRef.current,
+      });
+      if (target) {
+        router.replace(target);
       }
-      if (sessionExpired) {
-        params.set("reason", "expired");
-      }
-      const query = params.toString();
-      router.replace(query ? `/login?${query}` : "/login");
       return;
     }
 
@@ -176,10 +219,14 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   };
 
   const handleSignOut = async () => {
+    if (explicitSignOutRef.current) return;
     await performSignOutNavigation({
       closeMenus: () => {
         setMobileMenuOpen(false);
         setSwitcherOpen(false);
+      },
+      markExplicitSignOut: (active) => {
+        explicitSignOutRef.current = active;
       },
       signOut,
       router,

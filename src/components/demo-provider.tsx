@@ -125,6 +125,45 @@ export async function executeProductionAuthAction(options: {
   }
 }
 
+const SAFE_SIGN_OUT_ERROR_MESSAGE =
+  "Gagal keluar dari akun. Sesi Anda mungkin masih aktif — coba kembali beberapa saat lagi.";
+
+/**
+ * Executes a production sign-out request, clearing client auth state and
+ * showing the success toast ONLY after server sign-out succeeds (or returns 401).
+ * On HTTP 500, network failure, or unexpected errors, preserves authenticated
+ * client state, emits a safe error toast, and returns `{ ok: false, error }`
+ * without throwing an unhandled rejection.
+ */
+export async function executeProductionSignOut(options: {
+  readonly requestSignOut: () => Promise<void>;
+  readonly clearClientSession: () => void;
+  readonly showToast: (message: string) => void;
+}): Promise<AuthActionResult> {
+  try {
+    await options.requestSignOut();
+  } catch (error) {
+    if (error instanceof ClientApiError && error.status === 401) {
+      options.clearClientSession();
+      options.showToast("Anda telah keluar dari akun.");
+      return { ok: true };
+    }
+    const safeError =
+      error instanceof ClientApiError && error.status < 500 && error.message
+        ? error.message
+        : SAFE_SIGN_OUT_ERROR_MESSAGE;
+    options.showToast(safeError);
+    return {
+      ok: false,
+      error: safeError,
+    };
+  }
+
+  options.clearClientSession();
+  options.showToast("Anda telah keluar dari akun.");
+  return { ok: true };
+}
+
 interface AppSessionContextValue {
   // Mode & Auth State
   runtimeMode: "production_auth" | "local_demo";
@@ -156,7 +195,7 @@ interface AppSessionContextValue {
     email: string;
     password: string;
   }) => Promise<AuthActionResult>;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<AuthActionResult>;
   signInDemoQuick: (account: "admin" | "member") => void;
 
   // Existing workspace operational data projection (Dashboard, Kegiatan, Detail)
@@ -540,7 +579,7 @@ export function DemoProvider({
     [runtimeMode, demoStore, refreshSession, showToast]
   );
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (): Promise<AuthActionResult> => {
     if (runtimeMode === "local_demo") {
       saveDemoSessionUser(window.localStorage, null);
       setUser(null);
@@ -549,21 +588,22 @@ export function DemoProvider({
       setSessionExpired(false);
       setSessionStatus("unauthenticated");
       showToast("Anda telah keluar dari sesi demo.");
-      return;
+      return { ok: true };
     }
 
-    try {
-      await authSignOut();
-    } finally {
-      setUser(null);
-      setProdWorkspaces([]);
-      setSelectedWorkspaceId(null);
-      writeWorkspaceHint(null);
-      setSessionExpiresAt(null);
-      setSessionExpired(false);
-      setSessionStatus("unauthenticated");
-      showToast("Anda telah keluar dari akun.");
-    }
+    return executeProductionSignOut({
+      requestSignOut: authSignOut,
+      clearClientSession: () => {
+        setUser(null);
+        setProdWorkspaces([]);
+        setSelectedWorkspaceId(null);
+        writeWorkspaceHint(null);
+        setSessionExpiresAt(null);
+        setSessionExpired(false);
+        setSessionStatus("unauthenticated");
+      },
+      showToast,
+    });
   }, [runtimeMode, showToast]);
 
   const signInDemoQuick = useCallback(

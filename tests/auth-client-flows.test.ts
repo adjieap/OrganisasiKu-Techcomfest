@@ -14,8 +14,18 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
-import { performSignOutNavigation } from "@/components/app-shell";
-import { executeProductionAuthAction } from "@/components/demo-provider";
+import {
+  performSignOutNavigation,
+  resolveUnauthenticatedRedirectTarget,
+} from "@/components/app-shell";
+import {
+  executeProductionAuthAction,
+  executeProductionSignOut,
+} from "@/components/demo-provider";
+import {
+  executeOnboardingSignOut,
+  shouldRedirectOnboardingUnauthenticated,
+} from "@/components/views/onboarding-view";
 
 const SIGN_IN_UNAUTH_MSG =
   "Sesi autentikasi gagal diverifikasi. Pastikan cookie browser aktif lalu coba masuk kembali.";
@@ -164,14 +174,99 @@ describe("Production auth success verification (Fix A)", () => {
   });
 });
 
-describe("AppShell sign-out navigation refresh (Fix B)", () => {
-  it("closes menus, awaits signOut, navigates to /login, and refreshes router in order", async () => {
+describe("Production sign-out result handling (Phase E.1 Fix A)", () => {
+  it("clears client auth state and shows success toast only after confirmed server sign-out", async () => {
+    const events: string[] = [];
+    const requestSignOut = vi.fn(async () => {
+      events.push("apiSignOut");
+    });
+    const clearClientSession = vi.fn(() => {
+      events.push("clearClientSession");
+    });
+    const showToast = vi.fn((msg: string) => {
+      events.push(`toast:${msg}`);
+    });
+
+    const result = await executeProductionSignOut({
+      requestSignOut,
+      clearClientSession,
+      showToast,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(clearClientSession).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([
+      "apiSignOut",
+      "clearClientSession",
+      "toast:Anda telah keluar dari akun.",
+    ]);
+  });
+
+  it("treats HTTP 401 as effectively signed out and clears client auth state", async () => {
+    const clearClientSession = vi.fn();
+    const showToast = vi.fn();
+
+    const result = await executeProductionSignOut({
+      requestSignOut: async () => {
+        throw new ClientApiError("Unauthorized", 401);
+      },
+      clearClientSession,
+      showToast,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(clearClientSession).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith("Anda telah keluar dari akun.");
+  });
+
+  it("preserves authenticated client state on HTTP 500 without success toast or unhandled rejection", async () => {
+    const clearClientSession = vi.fn();
+    const showToast = vi.fn();
+
+    const result = await executeProductionSignOut({
+      requestSignOut: async () => {
+        throw new ClientApiError("Internal DB stack trace detail", 500, "INTERNAL_ERROR");
+      },
+      clearClientSession,
+      showToast,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(clearClientSession).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalledWith("Anda telah keluar dari akun.");
+    expect(result.error).not.toContain("stack trace");
+    expect(showToast).toHaveBeenCalledWith(result.error);
+  });
+
+  it("preserves authenticated client state on network failure without leaking raw errors", async () => {
+    const clearClientSession = vi.fn();
+    const showToast = vi.fn();
+
+    const result = await executeProductionSignOut({
+      requestSignOut: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+      clearClientSession,
+      showToast,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(clearClientSession).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalledWith("Anda telah keluar dari akun.");
+    expect(result.error).not.toContain("Failed to fetch");
+    expect(showToast).toHaveBeenCalledWith(result.error);
+  });
+});
+
+describe("AppShell sign-out navigation & redirect race prevention (Phase E.1 Fix B)", () => {
+  it("closes menus, suppresses competing ?next= redirect, navigates once to /login, and refreshes router on success", async () => {
     const callOrder: string[] = [];
+    let isExplicitSignOut = false;
+
     const closeMenus = vi.fn(() => {
       callOrder.push("closeMenus");
-    });
-    const signOut = vi.fn(async () => {
-      callOrder.push("signOut");
     });
     const replace = vi.fn((href: string) => {
       callOrder.push(`replace:${href}`);
@@ -179,15 +274,34 @@ describe("AppShell sign-out navigation refresh (Fix B)", () => {
     const refresh = vi.fn(() => {
       callOrder.push("refresh");
     });
+    const signOut = vi.fn(async () => {
+      callOrder.push("signOut");
+      // Simulate AppShell unauthenticated effect firing on /pengaturan as soon as signOut clears sessionStatus
+      const competingTarget = resolveUnauthenticatedRedirectTarget({
+        pathname: "/pengaturan",
+        sessionExpired: false,
+        isExplicitSignOut,
+      });
+      if (competingTarget) {
+        replace(competingTarget);
+      }
+      return { ok: true as const };
+    });
 
-    await performSignOutNavigation({
+    const result = await performSignOutNavigation({
       closeMenus,
+      markExplicitSignOut: (active) => {
+        isExplicitSignOut = active;
+      },
       signOut,
       router: { replace, refresh },
     });
 
+    expect(result).toEqual({ ok: true });
+    expect(isExplicitSignOut).toBe(true);
     expect(closeMenus).toHaveBeenCalledTimes(1);
     expect(signOut).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(replace).toHaveBeenCalledWith("/login");
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(callOrder).toEqual([
@@ -198,21 +312,220 @@ describe("AppShell sign-out navigation refresh (Fix B)", () => {
     ]);
   });
 
-  it("preserves error propagation if signOut throws before navigating", async () => {
+  it("does not navigate and resets explicit sign-out flag when signOut returns failure", async () => {
+    let isExplicitSignOut = false;
     const replace = vi.fn();
     const refresh = vi.fn();
 
-    await expect(
-      performSignOutNavigation({
-        closeMenus: vi.fn(),
-        signOut: async () => {
-          throw new Error("Sign-out failed");
-        },
-        router: { replace, refresh },
-      })
-    ).rejects.toThrow("Sign-out failed");
+    const result = await performSignOutNavigation({
+      closeMenus: vi.fn(),
+      markExplicitSignOut: (active) => {
+        isExplicitSignOut = active;
+      },
+      signOut: async () => ({
+        ok: false as const,
+        error: "Gagal keluar dari akun.",
+      }),
+      router: { replace, refresh },
+    });
 
+    expect(result).toEqual({
+      ok: false,
+      error: "Gagal keluar dari akun.",
+    });
+    expect(isExplicitSignOut).toBe(false);
     expect(replace).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("returns safe failure without unhandled rejection or navigation if signOut throws unexpectedly", async () => {
+    let isExplicitSignOut = false;
+    const replace = vi.fn();
+    const refresh = vi.fn();
+
+    const result = await performSignOutNavigation({
+      closeMenus: vi.fn(),
+      markExplicitSignOut: (active) => {
+        isExplicitSignOut = active;
+      },
+      signOut: async () => {
+        throw new Error("Unexpected sign-out error");
+      },
+      router: { replace, refresh },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(isExplicitSignOut).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("preserves next and reason=expired redirect parameters on unexpected session expiration", () => {
+    expect(
+      resolveUnauthenticatedRedirectTarget({
+        pathname: "/pengaturan",
+        sessionExpired: true,
+        isExplicitSignOut: false,
+      })
+    ).toBe("/login?next=%2Fpengaturan&reason=expired");
+
+    expect(
+      resolveUnauthenticatedRedirectTarget({
+        pathname: "/kegiatan",
+        sessionExpired: false,
+        isExplicitSignOut: false,
+      })
+    ).toBe("/login?next=%2Fkegiatan");
+
+    expect(
+      resolveUnauthenticatedRedirectTarget({
+        pathname: "/",
+        sessionExpired: false,
+        isExplicitSignOut: false,
+      })
+    ).toBe("/login");
+
+    expect(
+      resolveUnauthenticatedRedirectTarget({
+        pathname: "/pengaturan",
+        sessionExpired: false,
+        isExplicitSignOut: true,
+      })
+    ).toBeNull();
+  });
+});
+
+describe("OnboardingView sign-out compatibility (Phase E.1.2)", () => {
+  it("navigates to /login and refreshes once on successful logout without competing ?next= redirect", async () => {
+    const explicitSignOutRef = { current: false };
+    const callOrder: string[] = [];
+    const replace = vi.fn((href: string) => {
+      callOrder.push(`replace:${href}`);
+    });
+    const refresh = vi.fn(() => {
+      callOrder.push("refresh");
+    });
+    const signOut = vi.fn(async () => {
+      callOrder.push("signOut");
+      // Simulate OnboardingView useEffect firing when sessionStatus flips to unauthenticated
+      if (
+        shouldRedirectOnboardingUnauthenticated({
+          sessionStatus: "unauthenticated",
+          isExplicitSignOut: explicitSignOutRef.current,
+        })
+      ) {
+        replace("/login?next=/onboarding");
+      }
+      return { ok: true as const };
+    });
+
+    const result = await executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut,
+      router: { replace, refresh },
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(explicitSignOutRef.current).toBe(true);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/login");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual(["signOut", "replace:/login", "refresh"]);
+  });
+
+  it("does not navigate or refresh and resets flag when logout returns failure", async () => {
+    const explicitSignOutRef = { current: false };
+    const replace = vi.fn();
+    const refresh = vi.fn();
+
+    const result = await executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut: async () => ({
+        ok: false as const,
+        error: "Gagal keluar dari akun.",
+      }),
+      router: { replace, refresh },
+    });
+
+    expect(result).toEqual({ ok: false, error: "Gagal keluar dari akun." });
+    expect(explicitSignOutRef.current).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("handles thrown signOut exception without unhandled rejection, navigation, or stuck flag", async () => {
+    const explicitSignOutRef = { current: false };
+    const replace = vi.fn();
+    const refresh = vi.fn();
+
+    const result = await executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut: async () => {
+        throw new Error("Simulated signOut throw");
+      },
+      router: { replace, refresh },
+    });
+
+    expect(result?.ok).toBe(false);
+    expect(explicitSignOutRef.current).toBe(false);
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("prevents duplicate sign-out execution on concurrent double-click", async () => {
+    const explicitSignOutRef = { current: false };
+    let resolveSignOut!: (value: { ok: true }) => void;
+    const signOut = vi.fn(
+      () =>
+        new Promise<{ ok: true }>((resolve) => {
+          resolveSignOut = resolve;
+        })
+    );
+    const replace = vi.fn();
+    const refresh = vi.fn();
+
+    const first = executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut,
+      router: { replace, refresh },
+    });
+    const second = executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut,
+      router: { replace, refresh },
+    });
+
+    expect(await second).toBeNull();
+    expect(signOut).toHaveBeenCalledTimes(1);
+
+    resolveSignOut({ ok: true });
+    expect(await first).toEqual({ ok: true });
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/login");
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves /login?next=/onboarding redirect on unexpected session expiration while suppressing it on explicit logout", () => {
+    expect(
+      shouldRedirectOnboardingUnauthenticated({
+        sessionStatus: "unauthenticated",
+        isExplicitSignOut: false,
+      })
+    ).toBe(true);
+
+    expect(
+      shouldRedirectOnboardingUnauthenticated({
+        sessionStatus: "unauthenticated",
+        isExplicitSignOut: true,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldRedirectOnboardingUnauthenticated({
+        sessionStatus: "authenticated",
+        isExplicitSignOut: false,
+      })
+    ).toBe(false);
   });
 });

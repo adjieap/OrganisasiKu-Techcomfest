@@ -2,14 +2,58 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, type FormEvent } from "react";
-import { useAppSession } from "@/components/demo-provider";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { useAppSession, type AuthActionResult } from "@/components/demo-provider";
 import { AlertIcon, BrandMarkIcon, LogOutIcon } from "@/components/icons";
 import {
   createWorkspaceSchema,
   slugifyWorkspaceName,
 } from "@/lib/validation/workspace";
 import type { WorkspaceMode } from "@/types/domain";
+
+export function shouldRedirectOnboardingUnauthenticated(options: {
+  readonly sessionStatus: string;
+  readonly isExplicitSignOut: boolean;
+}): boolean {
+  return (
+    options.sessionStatus === "unauthenticated" && !options.isExplicitSignOut
+  );
+}
+
+export async function executeOnboardingSignOut(deps: {
+  readonly explicitSignOutRef: { current: boolean };
+  readonly signOut: () => Promise<AuthActionResult>;
+  readonly router: {
+    replace: (href: string) => void;
+    refresh: () => void;
+  };
+}): Promise<AuthActionResult | null> {
+  if (deps.explicitSignOutRef.current) {
+    return null;
+  }
+  deps.explicitSignOutRef.current = true;
+
+  let result: AuthActionResult;
+  try {
+    result = await deps.signOut();
+  } catch {
+    deps.explicitSignOutRef.current = false;
+    return {
+      ok: false,
+      error:
+        "Gagal keluar dari akun. Sesi Anda mungkin masih aktif — coba kembali beberapa saat lagi.",
+    };
+  }
+
+  if (!result.ok) {
+    deps.explicitSignOutRef.current = false;
+    return result;
+  }
+
+  deps.router.replace("/login");
+  deps.router.refresh();
+  return result;
+}
 
 function OnboardingPageContent() {
   const router = useRouter();
@@ -33,9 +77,15 @@ function OnboardingPageContent() {
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const explicitSignOutRef = useRef(false);
 
   useEffect(() => {
-    if (sessionStatus === "unauthenticated") {
+    if (
+      shouldRedirectOnboardingUnauthenticated({
+        sessionStatus,
+        isExplicitSignOut: explicitSignOutRef.current,
+      })
+    ) {
       router.replace("/login?next=/onboarding");
       return;
     }
@@ -100,8 +150,11 @@ function OnboardingPageContent() {
   };
 
   const handleSignOut = async () => {
-    await signOut();
-    router.replace("/login");
+    await executeOnboardingSignOut({
+      explicitSignOutRef,
+      signOut,
+      router,
+    });
   };
 
   return (
