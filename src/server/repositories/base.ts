@@ -9,8 +9,10 @@ import {
   type DivisionAuthorizedContext,
   type EventAuthorizedContext,
   type WorkspaceAuthorizedContext,
+  type WorkspaceMemberContext,
   type WritableDivisionContext,
   type WritableEventContext,
+  type WritableWorkspaceContext,
 } from "@/server/policies/base";
 
 /**
@@ -27,6 +29,10 @@ export interface ScopedRepositoryContext<
 
 export type WorkspaceRepositoryContext =
   ScopedRepositoryContext<WorkspaceAuthorizedContext>;
+export type WorkspaceMemberRepositoryContext =
+  ScopedRepositoryContext<WorkspaceMemberContext>;
+export type WritableWorkspaceRepositoryContext =
+  ScopedRepositoryContext<WritableWorkspaceContext>;
 export type EventRepositoryContext =
   ScopedRepositoryContext<EventAuthorizedContext>;
 export type WritableEventRepositoryContext =

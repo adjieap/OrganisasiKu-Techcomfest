@@ -86,25 +86,54 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(transactionSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("exports Better Auth core tables and synchronized SQL migration with indexes", () => {
+  it("exports Better Auth and Workspace tables with synchronized SQL migrations and indexes", () => {
     expect(getTableName(schema.user)).toBe("user");
     expect(getTableName(schema.session)).toBe("session");
     expect(getTableName(schema.account)).toBe("account");
     expect(getTableName(schema.verification)).toBe("verification");
+    expect(getTableName(schema.workspace)).toBe("workspace");
+    expect(getTableName(schema.workspaceMember)).toBe("workspace_member");
 
     const drizzleDir = path.resolve(process.cwd(), "drizzle");
-    const sqlFiles = fs.readdirSync(drizzleDir).filter((file) => file.endsWith(".sql"));
-    expect(sqlFiles).toHaveLength(1);
+    const sqlFiles = fs
+      .readdirSync(drizzleDir)
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    expect(sqlFiles).toHaveLength(2);
     expect(sqlFiles[0]).toMatch(/^0000_.*\.sql$/);
+    expect(sqlFiles[1]).toMatch(/^0001_.*\.sql$/);
 
-    const migrationSql = fs.readFileSync(path.join(drizzleDir, sqlFiles[0]!), "utf8");
-    expect(migrationSql).toContain('CREATE TABLE "user"');
-    expect(migrationSql).toContain('CREATE TABLE "session"');
-    expect(migrationSql).toContain('CREATE TABLE "account"');
-    expect(migrationSql).toContain('CREATE TABLE "verification"');
-    expect(migrationSql).toContain('CREATE INDEX "session_user_id_idx"');
-    expect(migrationSql).toContain('CREATE INDEX "account_user_id_idx"');
-    expect(migrationSql).toContain('CREATE INDEX "account_provider_account_idx"');
-    expect(migrationSql).toContain('CREATE INDEX "verification_identifier_idx"');
+    const authMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[0]!),
+      "utf8"
+    );
+    expect(authMigrationSql).toContain('CREATE TABLE "user"');
+    expect(authMigrationSql).toContain('CREATE TABLE "session"');
+    expect(authMigrationSql).toContain('CREATE TABLE "account"');
+    expect(authMigrationSql).toContain('CREATE TABLE "verification"');
+    expect(authMigrationSql).toContain('CREATE INDEX "session_user_id_idx"');
+    expect(authMigrationSql).toContain('CREATE INDEX "account_user_id_idx"');
+    expect(authMigrationSql).toContain('CREATE INDEX "account_provider_account_idx"');
+    expect(authMigrationSql).toContain('CREATE INDEX "verification_identifier_idx"');
+
+    const workspaceMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[1]!),
+      "utf8"
+    );
+    expect(workspaceMigrationSql).toContain(
+      `CREATE TYPE "public"."workspace_role" AS ENUM('admin_ketua_organisasi', 'anggota_internal', 'ketua_panitia_independen')`
+    );
+    expect(workspaceMigrationSql).not.toContain("ketua_panitia'");
+    expect(workspaceMigrationSql).not.toContain("koordinator_divisi");
+    expect(workspaceMigrationSql).not.toContain("panitia_eksternal");
+    expect(workspaceMigrationSql).toContain('CREATE TYPE "public"."membership_status"');
+    expect(workspaceMigrationSql).toContain('CREATE TYPE "public"."workspace_mode"');
+    expect(workspaceMigrationSql).toContain('CREATE TABLE "workspace"');
+    expect(workspaceMigrationSql).toContain('CREATE TABLE "workspace_member"');
+    expect(workspaceMigrationSql).toContain('"role" "workspace_role" NOT NULL');
+    expect(workspaceMigrationSql).toContain('CONSTRAINT "workspace_slug_unique" UNIQUE("slug")');
+    expect(workspaceMigrationSql).toContain('CREATE UNIQUE INDEX "workspace_member_workspace_user_uidx"');
+    expect(workspaceMigrationSql).toContain('CREATE INDEX "workspace_member_user_status_idx"');
+    expect(workspaceMigrationSql).toContain('CREATE INDEX "workspace_member_workspace_status_idx"');
   });
 });

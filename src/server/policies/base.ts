@@ -1,9 +1,11 @@
 import "server-only";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors/app-error";
-import type {
-  AuthenticatedActor,
-  DomainRole,
-  WorkspaceMode,
+import {
+  isWorkspaceRole,
+  type AuthenticatedActor,
+  type DomainRole,
+  type WorkspaceMode,
+  type WorkspaceRole,
 } from "@/types/domain";
 
 /**
@@ -92,6 +94,19 @@ export interface WorkspaceAuthorizedContext extends SealedContext {
   readonly role: WorkspaceAdminRole;
 }
 
+export interface WritableWorkspaceContext
+  extends WorkspaceAuthorizedContext,
+    SealedWritableContext {}
+
+export interface WorkspaceMemberContext extends SealedContext {
+  readonly kind: "workspace_member";
+  readonly actor: AuthenticatedActor;
+  readonly workspaceId: string;
+  readonly workspaceMode: WorkspaceMode;
+  readonly role: WorkspaceRole;
+  readonly canManageSettings: boolean;
+}
+
 export interface EventAuthorizedContext extends SealedContext {
   readonly kind: "event";
   readonly actor: AuthenticatedActor;
@@ -127,10 +142,14 @@ export interface WritableDivisionContext
 
 export type AnyAuthorizedContext =
   | WorkspaceAuthorizedContext
+  | WorkspaceMemberContext
   | EventAuthorizedContext
   | DivisionAuthorizedContext;
 
-export type AnyWritableContext = WritableEventContext | WritableDivisionContext;
+export type AnyWritableContext =
+  | WritableWorkspaceContext
+  | WritableEventContext
+  | WritableDivisionContext;
 
 export interface EventPolicyOptions {
   /**
@@ -206,6 +225,26 @@ export function isVerifiedAuthorizedContext(
   return (value as Partial<SealedContext>)[AUTHORIZED_CONTEXT_SEAL] === true;
 }
 
+export function isWorkspaceRoleCompatibleWithMode(
+  role: WorkspaceRole,
+  workspaceMode: WorkspaceMode
+): boolean {
+  if (workspaceMode === "organization") {
+    return role === "admin_ketua_organisasi" || role === "anggota_internal";
+  }
+  return role === "ketua_panitia_independen" || role === "anggota_internal";
+}
+
+export function canUpdateWorkspaceSettings(
+  role: DomainRole,
+  workspaceMode: WorkspaceMode
+): boolean {
+  if (workspaceMode === "organization") {
+    return role === "admin_ketua_organisasi";
+  }
+  return role === "ketua_panitia_independen";
+}
+
 export function isVerifiedWritableContext(
   value: unknown
 ): value is AnyWritableContext {
@@ -214,6 +253,9 @@ export function isVerifiedWritableContext(
     (value as Partial<SealedWritableContext>)[WRITABLE_CONTEXT_SEAL] !== true
   ) {
     return false;
+  }
+  if (value.kind === "workspace") {
+    return canUpdateWorkspaceSettings(value.role, value.workspaceMode);
   }
   if (value.kind === "event") {
     return !value.isArchived && EVENT_WRITABLE_ROLES.has(value.role);
@@ -277,6 +319,74 @@ export function resolveWorkspaceAuthorizedContext(params: {
     workspaceId: params.workspaceId,
     workspaceMode: params.workspaceMode,
     role: requiredRole,
+  });
+}
+
+/**
+ * Pure policy evaluator for active workspace-member read access (e.g. viewing
+ * workspace overview and switching into an accessible workspace).
+ * Must only be invoked by database-backed authorizers using PostgreSQL records.
+ */
+export function resolveWorkspaceMemberContext(params: {
+  actor: AuthenticatedActor | null | undefined;
+  workspaceId: string;
+  workspaceMode: WorkspaceMode;
+  role: WorkspaceRole | DomainRole;
+  membershipStatus: "active" | "inactive" | "revoked";
+}): WorkspaceMemberContext {
+  const actor = requireAuthenticatedActor(params.actor);
+  if (!params.workspaceId.trim()) {
+    throw new ForbiddenError("A valid workspace scope is required.");
+  }
+  if (params.membershipStatus !== "active") {
+    throw new ForbiddenError("Workspace membership is not active.");
+  }
+  if (!isWorkspaceRole(params.role)) {
+    throw new ForbiddenError(
+      "Event- or division-scoped roles cannot grant workspace-level membership access."
+    );
+  }
+  if (!isWorkspaceRoleCompatibleWithMode(params.role, params.workspaceMode)) {
+    throw new ForbiddenError(
+      "Workspace membership role is incompatible with the workspace mode."
+    );
+  }
+
+  return Object.freeze({
+    [AUTHORIZED_CONTEXT_SEAL]: true as const,
+    kind: "workspace_member" as const,
+    actor,
+    workspaceId: params.workspaceId,
+    workspaceMode: params.workspaceMode,
+    role: params.role,
+    canManageSettings: canUpdateWorkspaceSettings(
+      params.role,
+      params.workspaceMode
+    ),
+  });
+}
+
+/**
+ * Issues a distinctly sealed `WritableWorkspaceContext` only for verified
+ * workspace administrative contexts permitted to update workspace settings.
+ */
+export function requireWritableWorkspaceContext(
+  context: WorkspaceAuthorizedContext
+): WritableWorkspaceContext {
+  if (!isVerifiedAuthorizedContext(context) || context.kind !== "workspace") {
+    throw new ForbiddenError(
+      "A verified workspace administrative authorization context is required."
+    );
+  }
+  if (!canUpdateWorkspaceSettings(context.role, context.workspaceMode)) {
+    throw new ForbiddenError(
+      "Insufficient workspace privileges to modify workspace settings."
+    );
+  }
+  return Object.freeze({
+    ...context,
+    [AUTHORIZED_CONTEXT_SEAL]: true as const,
+    [WRITABLE_CONTEXT_SEAL]: true as const,
   });
 }
 

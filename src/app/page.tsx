@@ -1,8 +1,7 @@
-export default function HomePage() {
-  return (
-    <main>
-      <h1>OrganisasiKu</h1>
-      <p>Phase 0 technical foundation is initialized. UI/UX is developed in a separate workflow.</p>
-    </main>
-  );
+import DashboardView from "@/components/views/dashboard-view";
+import { enforceProductionRouteAccess } from "@/lib/auth/server-guard";
+
+export default async function DashboardPage() {
+  await enforceProductionRouteAccess({ pathname: "/" });
+  return <DashboardView />;
 }

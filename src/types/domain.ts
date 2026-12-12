@@ -15,8 +15,31 @@ export const DOMAIN_ROLES = [
 
 export type DomainRole = (typeof DOMAIN_ROLES)[number];
 
+/**
+ * Workspace-scoped membership roles persisted in `workspace_member.role`.
+ * Event-scoped (`ketua_panitia`, `panitia_eksternal`) and division-scoped
+ * (`koordinator_divisi`) roles are intentionally excluded from workspace-wide
+ * membership and will live in dedicated event/division assignment tables.
+ */
+export const WORKSPACE_ROLES = [
+  "admin_ketua_organisasi",
+  "anggota_internal",
+  "ketua_panitia_independen",
+] as const;
+
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
+
+const WORKSPACE_ROLE_SET: ReadonlySet<string> = new Set(WORKSPACE_ROLES);
+
+export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
+  return typeof value === "string" && WORKSPACE_ROLE_SET.has(value);
+}
+
 export const WORKSPACE_MODES = ["organization", "independent"] as const;
 export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
+
+export const MEMBERSHIP_STATUSES = ["active", "inactive", "revoked"] as const;
+export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 
 export const DOCUMENT_CATEGORIES = [
   "proposal",
