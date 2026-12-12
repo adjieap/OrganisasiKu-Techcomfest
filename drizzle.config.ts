@@ -10,12 +10,14 @@ const requiresLiveDatabase = cliArgs.some((arg) =>
   ["migrate", "push", "pull", "studio", "introspect", "check"].includes(arg)
 );
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
+const directUrl = process.env.DATABASE_URL_UNPOOLED?.trim() ?? "";
+const pooledUrl = process.env.DATABASE_URL?.trim() ?? "";
+const databaseUrl = directUrl || pooledUrl;
 
 if (requiresLiveDatabase && !databaseUrl) {
   throw new Error(
-    "DATABASE_URL is required for Drizzle database commands (migrate/studio). " +
-      "Set DATABASE_URL in .env.local or your runtime environment before running this command."
+    "DATABASE_URL_UNPOOLED or DATABASE_URL is required for Drizzle database commands (migrate/studio). " +
+      "Set DATABASE_URL_UNPOOLED (preferred direct Neon URL) or DATABASE_URL in .env.local before running this command."
   );
 }
 
