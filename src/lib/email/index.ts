@@ -1,4 +1,6 @@
 import "server-only";
+import { z } from "zod";
+import { extractEmailAddress } from "@/lib/env";
 import { ValidationError } from "@/lib/errors/app-error";
 import type {
   EmailSendResult,
@@ -7,7 +9,15 @@ import type {
 } from "./types";
 
 export * from "./types";
-export * from "./resend-transport";
+export {
+  createResendTransportFromEnv,
+  ResendEmailTransport,
+  type ResendClientLike,
+  type ResendEmailsApiLike,
+  type ResendTransportOptions,
+} from "./resend-transport";
+
+const recipientEmailSchema = z.string().trim().email();
 
 /**
  * Application-facing transactional email service.
@@ -19,7 +29,10 @@ export class TransactionalEmailService {
     private readonly transport: EmailTransport,
     private readonly defaultFrom: string
   ) {
-    if (!defaultFrom.includes("@")) {
+    const parsedFrom = recipientEmailSchema.safeParse(
+      extractEmailAddress(defaultFrom)
+    );
+    if (!parsedFrom.success) {
       throw new ValidationError("Default sender email must contain a valid address.");
     }
   }
@@ -30,6 +43,16 @@ export class TransactionalEmailService {
     if (payload.to.length === 0) {
       throw new ValidationError("At least one email recipient is required.");
     }
+
+    const normalizedRecipients: string[] = [];
+    for (const recipient of payload.to) {
+      const parsed = recipientEmailSchema.safeParse(recipient);
+      if (!parsed.success) {
+        throw new ValidationError("Every email recipient must be a valid email address.");
+      }
+      normalizedRecipients.push(parsed.data);
+    }
+
     if (!payload.subject.trim()) {
       throw new ValidationError("Email subject is required.");
     }
@@ -39,6 +62,7 @@ export class TransactionalEmailService {
 
     return this.transport.send({
       ...payload,
+      to: normalizedRecipients,
       from: this.defaultFrom,
     });
   }
