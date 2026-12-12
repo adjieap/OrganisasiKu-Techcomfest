@@ -35,6 +35,20 @@ function getInitials(name: string): string {
     .join("");
 }
 
+export async function performSignOutNavigation(deps: {
+  readonly closeMenus: () => void;
+  readonly signOut: () => Promise<void>;
+  readonly router: {
+    replace: (href: string) => void;
+    refresh: () => void;
+  };
+}): Promise<void> {
+  deps.closeMenus();
+  await deps.signOut();
+  deps.router.replace("/login");
+  deps.router.refresh();
+}
+
 export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -162,10 +176,14 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   };
 
   const handleSignOut = async () => {
-    setMobileMenuOpen(false);
-    setSwitcherOpen(false);
-    await signOut();
-    router.replace("/login");
+    await performSignOutNavigation({
+      closeMenus: () => {
+        setMobileMenuOpen(false);
+        setSwitcherOpen(false);
+      },
+      signOut,
+      router,
+    });
   };
 
   return (

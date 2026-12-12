@@ -86,6 +86,45 @@ export type SessionLifecycleStatus =
   | "unauthenticated"
   | "config_error";
 
+export interface RefreshSessionResult {
+  readonly authenticated: boolean;
+  readonly error?: string;
+}
+
+export type AuthActionResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Executes a production email auth action (`signIn` or `signUp`), refreshes
+ * the server session, and returns `{ ok: true }` ONLY when the refreshed
+ * session explicitly confirms `authenticated === true`.
+ */
+export async function executeProductionAuthAction(options: {
+  readonly authenticate: () => Promise<void>;
+  readonly refreshSession: () => Promise<RefreshSessionResult>;
+  readonly unauthenticatedErrorMessage: string;
+  readonly fallbackErrorMessage: string;
+}): Promise<AuthActionResult> {
+  try {
+    await options.authenticate();
+    const refreshed = await options.refreshSession();
+    if (!refreshed.authenticated) {
+      return {
+        ok: false,
+        error: refreshed.error ?? options.unauthenticatedErrorMessage,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error ? error.message : options.fallbackErrorMessage,
+    };
+  }
+}
+
 interface AppSessionContextValue {
   // Mode & Auth State
   runtimeMode: "production_auth" | "local_demo";
@@ -105,18 +144,18 @@ interface AppSessionContextValue {
   updateActiveWorkspaceSettings: (
     payload: UpdateWorkspaceSettingsPayload
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
-  refreshSession: () => Promise<void>;
+  refreshSession: () => Promise<RefreshSessionResult>;
 
   // Auth actions
   signIn: (input: {
     email: string;
     password: string;
-  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  }) => Promise<AuthActionResult>;
   signUp: (input: {
     name: string;
     email: string;
     password: string;
-  }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  }) => Promise<AuthActionResult>;
   signOut: () => Promise<void>;
   signInDemoQuick: (account: "admin" | "member") => void;
 
@@ -351,7 +390,7 @@ export function DemoProvider({
     setSessionStatus("unauthenticated");
   }, []);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (): Promise<RefreshSessionResult> => {
     if (runtimeMode === "local_demo") {
       const today = getLocalTodayIso();
       const loadedStore = loadDemoMultiStore(window.localStorage, today);
@@ -359,7 +398,7 @@ export function DemoProvider({
       setDemoStore(loadedStore);
       setUser(demoUser);
       setSessionStatus(demoUser ? "authenticated" : "unauthenticated");
-      return;
+      return { authenticated: Boolean(demoUser) };
     }
 
     try {
@@ -371,7 +410,7 @@ export function DemoProvider({
         setSelectedWorkspaceId(null);
         setSessionExpiresAt(null);
         setSessionStatus("unauthenticated");
-        return;
+        return { authenticated: false };
       }
       setSessionExpired(false);
       setUser(result.user);
@@ -388,17 +427,19 @@ export function DemoProvider({
         writeWorkspaceHint(firstId);
         return firstId;
       });
+      return { authenticated: true };
     } catch (error) {
       if (error instanceof ClientApiError && error.status === 401) {
         handleUnauthorizedError();
-        return;
+        return { authenticated: false };
       }
-      setConfigError(
+      const message =
         error instanceof Error
           ? error.message
-          : "Konfigurasi autentikasi server gagal dimuat."
-      );
+          : "Konfigurasi autentikasi server gagal dimuat.";
+      setConfigError(message);
       setSessionStatus("config_error");
+      return { authenticated: false, error: message };
     }
   }, [runtimeMode, handleUnauthorizedError]);
 
@@ -450,22 +491,18 @@ export function DemoProvider({
         return { ok: true as const };
       }
 
-      try {
-        await authSignInEmail({
-          email: input.email.trim(),
-          password: input.password,
-        });
-        await refreshSession();
-        return { ok: true as const };
-      } catch (error) {
-        return {
-          ok: false as const,
-          error:
-            error instanceof Error
-              ? error.message
-              : "Gagal masuk. Periksa email dan kata sandi Anda.",
-        };
-      }
+      return executeProductionAuthAction({
+        authenticate: () =>
+          authSignInEmail({
+            email: input.email.trim(),
+            password: input.password,
+          }),
+        refreshSession,
+        unauthenticatedErrorMessage:
+          "Sesi autentikasi gagal diverifikasi. Pastikan cookie browser aktif lalu coba masuk kembali.",
+        fallbackErrorMessage:
+          "Gagal masuk. Periksa email dan kata sandi Anda.",
+      });
     },
     [runtimeMode, demoStore, refreshSession, showToast]
   );
@@ -487,23 +524,18 @@ export function DemoProvider({
         return { ok: true as const };
       }
 
-      try {
-        await authSignUpEmail({
-          name: input.name.trim(),
-          email: input.email.trim(),
-          password: input.password,
-        });
-        await refreshSession();
-        return { ok: true as const };
-      } catch (error) {
-        return {
-          ok: false as const,
-          error:
-            error instanceof Error
-              ? error.message
-              : "Gagal mendaftar. Periksa data akun Anda.",
-        };
-      }
+      return executeProductionAuthAction({
+        authenticate: () =>
+          authSignUpEmail({
+            name: input.name.trim(),
+            email: input.email.trim(),
+            password: input.password,
+          }),
+        refreshSession,
+        unauthenticatedErrorMessage:
+          "Akun diproses, tetapi sesi autentikasi belum aktif. Silakan masuk kembali atau periksa pengaturan cookie browser.",
+        fallbackErrorMessage: "Gagal mendaftar. Periksa data akun Anda.",
+      });
     },
     [runtimeMode, demoStore, refreshSession, showToast]
   );
