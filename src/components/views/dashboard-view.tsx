@@ -5,7 +5,13 @@ import { useMemo, useState } from "react";
 import { ActivityFormModal } from "@/components/activity-modal";
 import { AppShell } from "@/components/app-shell";
 import { useDemoWorkspace } from "@/components/demo-provider";
-import { ArrowRightIcon, CalendarIcon, PlusIcon } from "@/components/icons";
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  CalendarIcon,
+  PlusIcon,
+  RefreshIcon,
+} from "@/components/icons";
 import {
   ActivityStatusBadge,
   EventHealthProgress,
@@ -22,7 +28,12 @@ import {
 
 export default function DashboardPage() {
   const {
+    runtimeMode,
     data,
+    activitiesLoading,
+    activitiesError,
+    reloadActivities,
+    canCreateActivity,
     referenceDate,
     createActivity,
     updateActivity,
@@ -59,24 +70,30 @@ export default function DashboardPage() {
       title="Dashboard"
       subtitle={`${data.organization.name} · Periode ${data.organization.activePeriod}`}
       actions={
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => setCreateOpen(true)}
-        >
-          <PlusIcon size={15} />
-          <span>Buat Kegiatan</span>
-        </button>
+        canCreateActivity ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setCreateOpen(true)}
+          >
+            <PlusIcon size={15} />
+            <span>Buat Kegiatan</span>
+          </button>
+        ) : undefined
       }
     >
       <section className="kpi-strip" aria-label="Ringkasan statistik organisasi">
         <div className="kpi-cell">
           <span className="kpi-label">Total Anggota</span>
           <div className="kpi-value-row">
-            <span className="kpi-value">{metrics.totalMembers}</span>
+            <span className="kpi-value">
+              {runtimeMode === "production_auth" ? "—" : metrics.totalMembers}
+            </span>
           </div>
           <span className="kpi-meta">
-            {metrics.internalMembers} internal · {metrics.externalMembers} panitia eksternal
+            {runtimeMode === "production_auth"
+              ? "Rekap anggota tersedia pada milestone Manajemen Anggota"
+              : `${metrics.internalMembers} internal · ${metrics.externalMembers} panitia eksternal`}
           </span>
         </div>
 
@@ -137,22 +154,45 @@ export default function DashboardPage() {
             </Link>
           </div>
 
-          {displayedActivities.length === 0 ? (
+          {runtimeMode === "production_auth" && activitiesError ? (
+            <div className="empty-state" role="alert">
+              <AlertIcon size={22} style={{ color: "var(--status-danger-text)" }} />
+              <h3 className="empty-title">Gagal memuat program kerja</h3>
+              <p className="empty-desc">{activitiesError}</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ marginTop: 8 }}
+                onClick={() => void reloadActivities()}
+              >
+                <RefreshIcon size={14} />
+                <span>Muat Ulang</span>
+              </button>
+            </div>
+          ) : runtimeMode === "production_auth" && activitiesLoading && displayedActivities.length === 0 ? (
+            <div className="empty-state" role="status" aria-live="polite">
+              <p className="empty-desc">Memuat daftar program kerja ruang kerja...</p>
+            </div>
+          ) : displayedActivities.length === 0 ? (
             <div className="empty-state">
               <CalendarIcon size={24} style={{ color: "var(--ink-muted)" }} />
               <h3 className="empty-title">Belum ada program kerja tercatat</h3>
               <p className="empty-desc">
-                Buat kegiatan pertama untuk mengatur divisi kepanitiaan, daftar tugas, dan tautan dokumen.
+                {canCreateActivity
+                  ? "Buat kegiatan pertama untuk mulai mengelola program kerja pada ruang kerja ini."
+                  : "Belum ada program kerja pada ruang kerja ini. Hubungi admin ruang kerja untuk menambahkan kegiatan."}
               </p>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ marginTop: 6 }}
-                onClick={() => setCreateOpen(true)}
-              >
-                <PlusIcon size={14} />
-                <span>Buat Kegiatan Pertama</span>
-              </button>
+              {canCreateActivity ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ marginTop: 6 }}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  <PlusIcon size={14} />
+                  <span>Buat Kegiatan Pertama</span>
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="activity-list">
@@ -175,16 +215,20 @@ export default function DashboardPage() {
                       </div>
                       <div className="activity-meta-line">
                         <span>Ketua: {activity.chairName}</span>
-                        <span className="tabular-nums">
-                          {activity.divisions.length} divisi
-                        </span>
-                        <span>Periode {activity.period}</span>
+                        {runtimeMode === "local_demo" ? (
+                          <span className="tabular-nums">
+                            {activity.divisions.length} divisi
+                          </span>
+                        ) : null}
+                        {activity.period ? <span>Periode {activity.period}</span> : null}
                       </div>
                     </div>
 
                     <div className="date-col">
                       <span>{formatDateRange(activity.startDate, activity.endDate)}</span>
-                      <span className="date-sub">{activity.location}</span>
+                      <span className="date-sub">
+                        {activity.location || "Lokasi belum ditentukan"}
+                      </span>
                     </div>
 
                     <EventHealthProgress health={health} />
@@ -221,7 +265,9 @@ export default function DashboardPage() {
               <div className="empty-state">
                 <h3 className="empty-title">Tidak ada tenggat tugas aktif</h3>
                 <p className="empty-desc">
-                  Seluruh tugas pada kegiatan aktif sudah selesai atau belum ada tugas yang ditambahkan.
+                  {runtimeMode === "production_auth"
+                    ? "Modul Task and Monitoring akan diaktifkan pada milestone berikutnya."
+                    : "Seluruh tugas pada kegiatan aktif sudah selesai atau belum ada tugas yang ditambahkan."}
                 </p>
               </div>
             ) : (
@@ -312,8 +358,9 @@ export default function DashboardPage() {
       </div>
 
       <ActivityFormModal
-        isOpen={createOpen}
+        isOpen={createOpen && canCreateActivity}
         mode="create"
+        runtimeMode={runtimeMode}
         defaultPeriod={data.organization.activePeriod}
         defaultStartDate={addDaysToIso(referenceDate, 7)}
         defaultEndDate={addDaysToIso(referenceDate, 21)}

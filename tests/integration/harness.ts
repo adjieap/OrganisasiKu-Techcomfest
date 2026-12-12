@@ -12,6 +12,7 @@ import {
   type DatabaseClient,
   type ManagedDatabaseHandle,
 } from "@/lib/db";
+import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
 import { parseAuthEnv, parseDatabaseEnv, type AuthEnv } from "@/lib/env";
@@ -144,17 +145,19 @@ export function loadAndAssertLiveIntegrationEnv(
 /**
  * Explicit ownership registry for synthetic test records created during a single run.
  *
- * Deletion guarantees (H-2):
+ * Deletion guarantees (H-2 & F.2.4):
  * - Deletes ONLY exact IDs registered by the current test run.
  * - Never truncates tables or deletes by broad prefix.
- * - Enforces FK-safe order: `workspace_member` -> `workspace` -> `user`.
+ * - Enforces FK-safe order: `activity` -> `workspace_member` -> `workspace` -> `user`
+ *   (`activity.created_by_user_id` and `workspace.created_by_user_id` use ON DELETE RESTRICT).
  * - Retains IDs until post-delete verification proves their absence across all
- *   three tables so retries (`dispose()`) can re-attempt any remaining records.
+ *   four tables so retries (`dispose()`) can re-attempt any remaining records.
  * - Collects and reports every delete and verification error via AggregateError.
  */
 export class TestOwnershipTracker {
   public readonly runId: string;
   private sequence = 0;
+  private readonly ownedActivityIds = new Set<string>();
   private readonly ownedMembershipIds = new Set<string>();
   private readonly ownedWorkspaceIds = new Set<string>();
   private readonly ownedUserIds = new Set<string>();
@@ -202,12 +205,21 @@ export class TestOwnershipTracker {
     return id;
   }
 
+  public trackActivity(activityId: string): string {
+    const id = activityId.trim();
+    if (!id) throw new Error("Cannot track empty activity ID.");
+    this.ownedActivityIds.add(id);
+    return id;
+  }
+
   public getTrackedCounts(): {
+    activities: number;
     memberships: number;
     workspaces: number;
     users: number;
   } {
     return {
+      activities: this.ownedActivityIds.size,
       memberships: this.ownedMembershipIds.size,
       workspaces: this.ownedWorkspaceIds.size,
       users: this.ownedUserIds.size,
@@ -216,11 +228,29 @@ export class TestOwnershipTracker {
 
   public async cleanup(): Promise<void> {
     const errors: Error[] = [];
+    const activityIds = Array.from(this.ownedActivityIds);
     const membershipIds = Array.from(this.ownedMembershipIds);
     const workspaceIds = Array.from(this.ownedWorkspaceIds);
     const userIds = Array.from(this.ownedUserIds);
 
-    // 1. Delete explicitly tracked fixture memberships first.
+    // 1. Delete explicitly tracked activities FIRST (`activity.created_by_user_id` uses ON DELETE RESTRICT).
+    if (activityIds.length > 0) {
+      try {
+        await this.db
+          .delete(activity)
+          .where(inArray(activity.id, activityIds));
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup failed deleting tracked activity rows (${activityIds.join(", ")}): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
+    // 2. Delete explicitly tracked fixture memberships.
     if (membershipIds.length > 0) {
       try {
         await this.db
@@ -237,7 +267,7 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 2. Delete owned workspaces BEFORE users (`workspace.created_by_user_id` uses ON DELETE RESTRICT).
+    // 3. Delete owned workspaces BEFORE users (`workspace.created_by_user_id` uses ON DELETE RESTRICT).
     if (workspaceIds.length > 0) {
       try {
         await this.db
@@ -254,7 +284,7 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 3. Delete owned users (cascades session & account rows).
+    // 4. Delete owned users (cascades session & account rows).
     if (userIds.length > 0) {
       try {
         await this.db.delete(user).where(inArray(user.id, userIds));
@@ -269,8 +299,38 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 4. Verify absence across all three tables; remove ONLY verified-absent IDs
+    // 5. Verify absence across all four tables; remove ONLY verified-absent IDs
     //    so any remaining or unverified IDs stay tracked for retry in dispose().
+    if (activityIds.length > 0) {
+      try {
+        const remaining = await this.db
+          .select({ id: activity.id })
+          .from(activity)
+          .where(inArray(activity.id, activityIds));
+        const surviving = new Set(remaining.map((r) => r.id));
+        for (const id of activityIds) {
+          if (!surviving.has(id)) {
+            this.ownedActivityIds.delete(id);
+          }
+        }
+        if (surviving.size > 0) {
+          errors.push(
+            new Error(
+              `Cleanup verification failed: ${surviving.size} tracked activity row(s) still exist (${Array.from(surviving).join(", ")}).`
+            )
+          );
+        }
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup verification query failed for activity: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
     if (membershipIds.length > 0) {
       try {
         const remaining = await this.db

@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { DatabaseClient, ManagedDatabaseHandle } from "@/lib/db";
+import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
 import {
@@ -142,15 +145,21 @@ describe("Live integration harness safety guards (offline unit verification)", (
     expect(validated.databaseUrl).toBe(VALID_POOLED_URL);
   });
 
-  it("enforces workspace_member -> workspace -> user deletion order and verifies all three tables (H-2)", async () => {
+  it("enforces activity -> workspace_member -> workspace -> user deletion order, exact-ID filtering, and verifies all four tables (H-2 & F.2.4)", async () => {
     const deleteOrder: unknown[] = [];
+    const deletePredicates: unknown[] = [];
     const verifiedTables: unknown[] = [];
+    const executeSpy = vi.fn();
 
     const mockDb = {
+      execute: executeSpy,
       delete: vi.fn((table: unknown) => {
         deleteOrder.push(table);
         return {
-          where: vi.fn(async () => undefined),
+          where: vi.fn(async (predicate: unknown) => {
+            deletePredicates.push(predicate);
+            return undefined;
+          }),
         };
       }),
       select: vi.fn(() => ({
@@ -169,33 +178,60 @@ describe("Live integration harness safety guards (offline unit verification)", (
     expect(email).toMatch(/^it-[a-f0-9]+-admin-\d+@example\.invalid$/);
     expect(slug).toMatch(/^it-[a-f0-9]+-org-\d+$/);
 
+    expect(() => tracker.trackActivity("   ")).toThrow(/empty activity ID/i);
+
     tracker.trackUser("u-1");
     tracker.trackWorkspace("ws-1");
     tracker.trackMembership("m-1");
+    expect(tracker.trackActivity("  act-1  ")).toBe("act-1");
+
+    expect(tracker.getTrackedCounts()).toEqual({
+      activities: 1,
+      memberships: 1,
+      workspaces: 1,
+      users: 1,
+    });
 
     await tracker.cleanup();
 
-    expect(deleteOrder).toEqual([workspaceMember, workspace, user]);
-    expect(verifiedTables).toEqual([workspaceMember, workspace, user]);
+    expect(deleteOrder).toEqual([activity, workspaceMember, workspace, user]);
+    expect(verifiedTables).toEqual([activity, workspaceMember, workspace, user]);
+    expect(deletePredicates).toHaveLength(4);
+    expect(deletePredicates.every((p) => p !== undefined)).toBe(true);
+    expect(executeSpy).not.toHaveBeenCalled();
     expect(tracker.getTrackedCounts()).toEqual({
+      activities: 0,
       memberships: 0,
       workspaces: 0,
       users: 0,
     });
+
+    // Idempotent second cleanup performs zero database operations
+    await tracker.cleanup();
+    expect(deleteOrder).toHaveLength(4);
+    expect(verifiedTables).toHaveLength(4);
   });
 
-  it("retains surviving or unverified IDs for retry and aggregates multiple cleanup failures (H-2)", async () => {
+  it("retains surviving or unverified activity/workspace/member/user IDs for retry and succeeds when retry clears them (H-2 & F.2.4)", async () => {
+    let attempt = 0;
+
     const leakyDb = {
       delete: vi.fn((table: unknown) => ({
         where: vi.fn(async () => {
-          if (table === workspace) {
-            throw new Error("Transient workspace delete timeout");
+          if (attempt === 1 && (table === activity || table === workspace)) {
+            throw new Error(`Transient delete timeout on ${String(table)}`);
           }
         }),
       })),
       select: vi.fn(() => ({
         from: (table: unknown) => ({
           where: async () => {
+            if (attempt === 2) {
+              return [];
+            }
+            if (table === activity) {
+              return [{ id: "act-stuck" }];
+            }
             if (table === workspaceMember) {
               return [{ id: "m-stuck" }];
             }
@@ -212,10 +248,13 @@ describe("Live integration harness safety guards (offline unit verification)", (
     } as unknown as DatabaseClient;
 
     const tracker = new TestOwnershipTracker(leakyDb);
+    tracker.trackActivity("act-stuck");
+    tracker.trackActivity("act-cleared");
     tracker.trackMembership("m-stuck");
     tracker.trackWorkspace("ws-stuck");
     tracker.trackUser("u-stuck");
 
+    attempt = 1;
     let caught: unknown;
     try {
       await tracker.cleanup();
@@ -225,14 +264,36 @@ describe("Live integration harness safety guards (offline unit verification)", (
 
     expect(caught).toBeInstanceOf(AggregateError);
     const agg = caught as AggregateError;
-    // Expect 4 distinct errors: ws delete failure + m remaining + ws verify timeout + u remaining
-    expect(agg.errors).toHaveLength(4);
-    // All surviving/unverified IDs MUST stay tracked so dispose() retries them
+    // Expect 6 distinct errors: act delete failure + ws delete failure + act remaining + m remaining + ws verify timeout + u remaining
+    expect(agg.errors).toHaveLength(6);
+    // Verified-absent act-cleared was removed, while all surviving/unverified IDs stay tracked for retry
     expect(tracker.getTrackedCounts()).toEqual({
+      activities: 1,
       memberships: 1,
       workspaces: 1,
       users: 1,
     });
+
+    // Retry clears every retained ID once transient failure resolves
+    attempt = 2;
+    await tracker.cleanup();
+    expect(tracker.getTrackedCounts()).toEqual({
+      activities: 0,
+      memberships: 0,
+      workspaces: 0,
+      users: 0,
+    });
+  });
+
+  it("contains zero TRUNCATE or broad LIKE/ILIKE delete operations in harness cleanup source", () => {
+    const harnessSource = readFileSync(
+      path.resolve(process.cwd(), "tests/integration/harness.ts"),
+      "utf8"
+    );
+    expect(harnessSource).not.toMatch(/\bTRUNCATE\b/i);
+    expect(harnessSource).not.toMatch(/\bDELETE\s+FROM\b/i);
+    expect(harnessSource).not.toMatch(/\bilike\s*\(/i);
+    expect(harnessSource).not.toMatch(/\blike\s*\(/i);
   });
 
   it("closes the allocated database pool if partial initialization fails in createLiveIntegrationContext (H-3)", async () => {

@@ -12,6 +12,12 @@ import {
 } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 import { ConfigurationError } from "@/lib/errors/app-error";
+import {
+  ACTIVITY_STATUSES,
+  EDITABLE_ACTIVITY_STATUSES,
+  isActivityStatus,
+  isEditableActivityStatus,
+} from "@/types/domain";
 
 const TEST_NEON_URL_A =
   "postgresql://user:pass@ep-test-a-pooler.ap-southeast-1.aws.neon.tech/organisasiku?sslmode=require";
@@ -86,22 +92,40 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(transactionSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("exports Better Auth and Workspace tables with synchronized SQL migrations and indexes", () => {
+  it("exports Better Auth, Workspace, and Activity tables with synchronized SQL migrations and indexes", () => {
     expect(getTableName(schema.user)).toBe("user");
     expect(getTableName(schema.session)).toBe("session");
     expect(getTableName(schema.account)).toBe("account");
     expect(getTableName(schema.verification)).toBe("verification");
     expect(getTableName(schema.workspace)).toBe("workspace");
     expect(getTableName(schema.workspaceMember)).toBe("workspace_member");
+    expect(getTableName(schema.activity)).toBe("activity");
+
+    expect(ACTIVITY_STATUSES).toEqual([
+      "planned",
+      "active",
+      "completed",
+      "archived",
+    ]);
+    expect(EDITABLE_ACTIVITY_STATUSES).toEqual([
+      "planned",
+      "active",
+      "completed",
+    ]);
+    expect(isActivityStatus("archived")).toBe(true);
+    expect(isEditableActivityStatus("archived")).toBe(false);
+    expect(isEditableActivityStatus("active")).toBe(true);
+    expect(isActivityStatus("unknown")).toBe(false);
 
     const drizzleDir = path.resolve(process.cwd(), "drizzle");
     const sqlFiles = fs
       .readdirSync(drizzleDir)
       .filter((file) => file.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(2);
+    expect(sqlFiles).toHaveLength(3);
     expect(sqlFiles[0]).toMatch(/^0000_.*\.sql$/);
     expect(sqlFiles[1]).toMatch(/^0001_.*\.sql$/);
+    expect(sqlFiles[2]).toMatch(/^0002_.*\.sql$/);
 
     const authMigrationSql = fs.readFileSync(
       path.join(drizzleDir, sqlFiles[0]!),
@@ -135,5 +159,34 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(workspaceMigrationSql).toContain('CREATE UNIQUE INDEX "workspace_member_workspace_user_uidx"');
     expect(workspaceMigrationSql).toContain('CREATE INDEX "workspace_member_user_status_idx"');
     expect(workspaceMigrationSql).toContain('CREATE INDEX "workspace_member_workspace_status_idx"');
+
+    const activityMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[2]!),
+      "utf8"
+    );
+    expect(activityMigrationSql).toContain(
+      `CREATE TYPE "public"."activity_status" AS ENUM('planned', 'active', 'completed', 'archived')`
+    );
+    expect(activityMigrationSql).toContain('CREATE TABLE "activity"');
+    expect(activityMigrationSql).toContain('"start_date" date NOT NULL');
+    expect(activityMigrationSql).toContain('"end_date" date NOT NULL');
+    expect(activityMigrationSql).toContain('"chair_name" text NOT NULL');
+    expect(activityMigrationSql).toContain('"archived_at" timestamp with time zone');
+    expect(activityMigrationSql).toContain('CONSTRAINT "activity_date_range_check"');
+    expect(activityMigrationSql).toContain('CONSTRAINT "activity_archive_state_check"');
+    expect(activityMigrationSql).toContain('CONSTRAINT "activity_required_text_check"');
+    expect(activityMigrationSql).toContain(
+      'FOREIGN KEY ("workspace_id") REFERENCES "public"."workspace"("id") ON DELETE cascade'
+    );
+    expect(activityMigrationSql).toContain(
+      'FOREIGN KEY ("archived_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null'
+    );
+    expect(activityMigrationSql).toContain(
+      'FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE restrict'
+    );
+    expect(activityMigrationSql).toContain('CREATE INDEX "activity_workspace_status_idx"');
+    expect(activityMigrationSql).toContain('CREATE INDEX "activity_workspace_period_idx"');
+    expect(activityMigrationSql).toContain('CREATE INDEX "activity_workspace_created_at_idx"');
+    expect(activityMigrationSql).toContain('CREATE INDEX "activity_created_by_idx"');
   });
 });

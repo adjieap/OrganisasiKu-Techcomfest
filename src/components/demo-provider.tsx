@@ -6,9 +6,19 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import {
+  apiArchiveWorkspaceActivity,
+  apiCreateWorkspaceActivity,
+  apiListWorkspaceActivities,
+  apiUpdateWorkspaceActivity,
+  createStaleRequestGuard,
+  executeProductionActivityMutation,
+  type ActivityMutationResult,
+} from "@/lib/api/activities";
 import {
   apiCreateWorkspace,
   apiUpdateWorkspaceSettings,
@@ -57,7 +67,12 @@ import type {
   CreateWorkspacePayload,
   UpdateWorkspaceSettingsPayload,
 } from "@/lib/validation/workspace";
-import type { AuthenticatedActor, DomainRole } from "@/types/domain";
+import type { ActivitySummaryDTO } from "@/types/activity";
+import {
+  isEditableActivityStatus,
+  type AuthenticatedActor,
+  type DomainRole,
+} from "@/types/domain";
 import type { WorkspaceSummaryDTO } from "@/types/workspace";
 
 export const ACTIVE_WORKSPACE_HINT_KEY = "organisasiku:selected-workspace:v1";
@@ -200,13 +215,30 @@ interface AppSessionContextValue {
 
   // Existing workspace operational data projection (Dashboard, Kegiatan, Detail)
   data: DemoWorkspaceData;
+  prodActivities: ActivitySummaryDTO[];
+  activitiesLoading: boolean;
+  activitiesError: string | null;
+  reloadActivities: () => Promise<void>;
+  canCreateActivity: boolean;
+  getProductionActivityMeta: (activityId: string) => ActivitySummaryDTO | null;
   referenceDate: string;
   isHydrated: boolean;
   toastMessage: string | null;
   dismissToast: () => void;
-  createActivity: (input: CreateActivityInput) => DemoActivity;
-  updateActivity: (activityId: string, input: UpdateActivityInput) => void;
-  updateActivityStatus: (activityId: string, status: DemoActivityStatus) => void;
+  createActivity: (
+    input: CreateActivityInput
+  ) => Promise<ActivityMutationResult<DemoActivity>>;
+  updateActivity: (
+    activityId: string,
+    input: UpdateActivityInput
+  ) => Promise<ActivityMutationResult<DemoActivity>>;
+  updateActivityStatus: (
+    activityId: string,
+    status: DemoActivityStatus
+  ) => Promise<AuthActionResult>;
+  archiveActivity: (
+    activityId: string
+  ) => Promise<ActivityMutationResult<ActivitySummaryDTO | DemoActivity>>;
   deleteActivity: (activityId: string) => void;
   updateTaskStatus: (
     activityId: string,
@@ -244,9 +276,28 @@ function writeWorkspaceHint(workspaceId: string | null): void {
   }
 }
 
+export function toProjectedDemoActivity(dto: ActivitySummaryDTO): DemoActivity {
+  return {
+    id: dto.id,
+    title: dto.title,
+    period: dto.period ?? "",
+    description: dto.description,
+    location: dto.location ?? "",
+    status: dto.status,
+    startDate: dto.startDate,
+    endDate: dto.endDate,
+    chairName: dto.chairName,
+    divisions: [],
+    tasks: [],
+    documents: [],
+    externalMemberIds: [],
+  };
+}
+
 function buildProductionWorkspaceProjection(
   ws: WorkspaceSummaryDTO | null,
-  actor: AuthenticatedActor | null
+  actor: AuthenticatedActor | null,
+  activities: readonly ActivitySummaryDTO[]
 ): DemoWorkspaceData {
   if (!ws || !actor) {
     return {
@@ -298,7 +349,7 @@ function buildProductionWorkspaceProjection(
         isExternal: false,
       },
     ],
-    activities: [],
+    activities: activities.map(toProjectedDemoActivity),
   };
 }
 
@@ -335,6 +386,16 @@ export function DemoProvider({
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(
     initialBootstrap.workspaces[0]?.id ?? null
   );
+
+  // Production activities state strictly scoped to the active workspace
+  const [prodActivities, setProdActivities] = useState<ActivitySummaryDTO[]>([]);
+  const [prodActivitiesWorkspaceId, setProdActivitiesWorkspaceId] = useState<
+    string | null
+  >(null);
+  const [activitiesLoading, setActivitiesLoading] = useState<boolean>(false);
+  const [activitiesError, setActivitiesError] = useState<string | null>(null);
+  const activityLoadGuardRef = useRef(createStaleRequestGuard());
+  const activityAbortRef = useRef<AbortController | null>(null);
 
   // Isolated Local Demo state (used ONLY when runtimeMode === "local_demo")
   const [demoStore, setDemoStore] = useState<DemoMultiWorkspaceStore>(() =>
@@ -419,7 +480,18 @@ export function DemoProvider({
     return workspaces[0] ?? null;
   }, [workspaces, selectedWorkspaceId]);
 
+  const resetProductionActivities = useCallback(() => {
+    activityAbortRef.current?.abort();
+    activityAbortRef.current = null;
+    activityLoadGuardRef.current.invalidate();
+    setProdActivities([]);
+    setProdActivitiesWorkspaceId(null);
+    setActivitiesLoading(false);
+    setActivitiesError(null);
+  }, []);
+
   const handleUnauthorizedError = useCallback(() => {
+    resetProductionActivities();
     setUser(null);
     setProdWorkspaces([]);
     setSelectedWorkspaceId(null);
@@ -427,7 +499,82 @@ export function DemoProvider({
     setSessionExpiresAt(null);
     setSessionExpired(true);
     setSessionStatus("unauthenticated");
-  }, []);
+  }, [resetProductionActivities]);
+
+  const loadActivitiesForWorkspace = useCallback(
+    async (workspaceId: string) => {
+      if (runtimeMode !== "production_auth") return;
+
+      activityAbortRef.current?.abort();
+      const controller = new AbortController();
+      activityAbortRef.current = controller;
+      const seq = activityLoadGuardRef.current.begin(workspaceId);
+
+      // Clear activities immediately when switching workspaces so stale records never leak across tenants
+      setProdActivities((prev) =>
+        prodActivitiesWorkspaceId === workspaceId ? prev : []
+      );
+      setActivitiesLoading(true);
+      setActivitiesError(null);
+
+      try {
+        const fetched = await apiListWorkspaceActivities(
+          workspaceId,
+          {},
+          { signal: controller.signal }
+        );
+        if (!activityLoadGuardRef.current.isCurrent(seq, workspaceId)) {
+          return;
+        }
+        setProdActivities(fetched);
+        setProdActivitiesWorkspaceId(workspaceId);
+        setActivitiesLoading(false);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (!activityLoadGuardRef.current.isCurrent(seq, workspaceId)) {
+          return;
+        }
+        if (error instanceof ClientApiError && error.status === 401) {
+          handleUnauthorizedError();
+          return;
+        }
+        setProdActivities([]);
+        setProdActivitiesWorkspaceId(workspaceId);
+        setActivitiesError(
+          error instanceof ClientApiError
+            ? error.message
+            : "Gagal memuat daftar kegiatan ruang kerja."
+        );
+        setActivitiesLoading(false);
+      }
+    },
+    [runtimeMode, prodActivitiesWorkspaceId, handleUnauthorizedError]
+  );
+
+  const reloadActivities = useCallback(async () => {
+    if (runtimeMode !== "production_auth" || !activeWorkspace) return;
+    await loadActivitiesForWorkspace(activeWorkspace.id);
+  }, [runtimeMode, activeWorkspace, loadActivitiesForWorkspace]);
+
+  // Synchronize production activities whenever active workspace or auth status changes
+  useEffect(() => {
+    if (runtimeMode !== "production_auth") return;
+    if (sessionStatus !== "authenticated" || !activeWorkspace) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      resetProductionActivities();
+      return;
+    }
+    void loadActivitiesForWorkspace(activeWorkspace.id);
+    return () => {
+      activityAbortRef.current?.abort();
+    };
+  }, [
+    runtimeMode,
+    sessionStatus,
+    activeWorkspace,
+    loadActivitiesForWorkspace,
+    resetProductionActivities,
+  ]);
 
   const refreshSession = useCallback(async (): Promise<RefreshSessionResult> => {
     if (runtimeMode === "local_demo") {
@@ -506,11 +653,20 @@ export function DemoProvider({
         showToast("Ruang kerja yang diminta tidak tersedia untuk akun Anda.");
         return;
       }
+      if (runtimeMode === "production_auth" && target.id !== activeWorkspace?.id) {
+        resetProductionActivities();
+      }
       setSelectedWorkspaceId(target.id);
       writeWorkspaceHint(target.id);
       showToast(`Beralih ke ruang kerja "${target.name}".`);
     },
-    [workspaces, showToast]
+    [
+      workspaces,
+      runtimeMode,
+      activeWorkspace?.id,
+      resetProductionActivities,
+      showToast,
+    ]
   );
 
   const signIn = useCallback(
@@ -594,6 +750,7 @@ export function DemoProvider({
     return executeProductionSignOut({
       requestSignOut: authSignOut,
       clearClientSession: () => {
+        resetProductionActivities();
         setUser(null);
         setProdWorkspaces([]);
         setSelectedWorkspaceId(null);
@@ -604,7 +761,7 @@ export function DemoProvider({
       },
       showToast,
     });
-  }, [runtimeMode, showToast]);
+  }, [runtimeMode, resetProductionActivities, showToast]);
 
   const signInDemoQuick = useCallback(
     (account: "admin" | "member") => {
@@ -719,10 +876,43 @@ export function DemoProvider({
     [runtimeMode, user, activeWorkspace, demoStore, showToast, handleUnauthorizedError]
   );
 
-  // Scoped operational demo data for the currently active workspace
+  const scopedProdActivities = useMemo(() => {
+    if (
+      runtimeMode !== "production_auth" ||
+      !activeWorkspace ||
+      prodActivitiesWorkspaceId !== activeWorkspace.id
+    ) {
+      return [];
+    }
+    return prodActivities;
+  }, [runtimeMode, activeWorkspace, prodActivitiesWorkspaceId, prodActivities]);
+
+  const prodActivityById = useMemo(
+    () => new Map(scopedProdActivities.map((item) => [item.id, item])),
+    [scopedProdActivities]
+  );
+
+  const getProductionActivityMeta = useCallback(
+    (activityId: string): ActivitySummaryDTO | null => {
+      if (runtimeMode !== "production_auth") return null;
+      return prodActivityById.get(activityId) ?? null;
+    },
+    [runtimeMode, prodActivityById]
+  );
+
+  const canCreateActivity = useMemo(() => {
+    if (runtimeMode === "local_demo") return true;
+    return Boolean(activeWorkspace?.canManageSettings);
+  }, [runtimeMode, activeWorkspace]);
+
+  // Scoped operational workspace data projection
   const data: DemoWorkspaceData = useMemo(() => {
     if (runtimeMode === "production_auth") {
-      return buildProductionWorkspaceProjection(activeWorkspace, user);
+      return buildProductionWorkspaceProjection(
+        activeWorkspace,
+        user,
+        scopedProdActivities
+      );
     }
     if (!user || !activeWorkspace) {
       return INITIAL_FALLBACK_DATA;
@@ -730,7 +920,7 @@ export function DemoProvider({
     const record = demoStore.workspaces.find((w) => w.id === activeWorkspace.id);
     if (!record) return INITIAL_FALLBACK_DATA;
     return toLegacyDemoWorkspaceData(record, user);
-  }, [runtimeMode, activeWorkspace, user, demoStore]);
+  }, [runtimeMode, activeWorkspace, user, scopedProdActivities, demoStore]);
 
   const mutateActiveDemoWorkspace = useCallback(
     (updater: (current: DemoWorkspaceData) => DemoWorkspaceData) => {
@@ -757,43 +947,326 @@ export function DemoProvider({
   );
 
   const createActivity = useCallback(
-    (input: CreateActivityInput): DemoActivity => {
-      const result = createActivityInWorkspace(data, input);
-      mutateActiveDemoWorkspace(() => result.next);
-      showToast(`Kegiatan "${input.title.trim()}" berhasil ditambahkan.`);
-      return result.created;
+    async (
+      input: CreateActivityInput
+    ): Promise<ActivityMutationResult<DemoActivity>> => {
+      if (runtimeMode === "local_demo") {
+        const result = createActivityInWorkspace(data, input);
+        mutateActiveDemoWorkspace(() => result.next);
+        showToast(`Kegiatan "${input.title.trim()}" berhasil ditambahkan.`);
+        return { ok: true, activity: result.created };
+      }
+
+      if (!activeWorkspace) {
+        return { ok: false, error: "Ruang kerja aktif tidak ditemukan." };
+      }
+      if (!activeWorkspace.canManageSettings) {
+        return {
+          ok: false,
+          error:
+            "Anda tidak memiliki izin untuk membuat kegiatan pada ruang kerja ini.",
+        };
+      }
+
+      const wsId = activeWorkspace.id;
+      const result = await executeProductionActivityMutation({
+        run: () =>
+          apiCreateWorkspaceActivity(wsId, {
+            title: input.title.trim(),
+            chairName: input.chairName.trim(),
+            startDate: input.startDate,
+            endDate: input.endDate,
+            status: input.status,
+            description: input.description.trim(),
+            period: input.period.trim() || null,
+            location: input.location.trim() || null,
+          }),
+        onSuccess: async (created) => {
+          setProdActivities((prev) => [
+            created,
+            ...prev.filter((item) => item.id !== created.id),
+          ]);
+          setProdActivitiesWorkspaceId(wsId);
+          showToast(`Kegiatan "${created.title}" berhasil ditambahkan.`);
+          await loadActivitiesForWorkspace(wsId);
+        },
+        onUnauthorized: handleUnauthorizedError,
+        fallbackError: "Gagal membuat kegiatan baru.",
+      });
+
+      if (!result.ok) {
+        return result;
+      }
+      return {
+        ok: true,
+        activity: toProjectedDemoActivity(result.activity),
+      };
     },
-    [data, mutateActiveDemoWorkspace, showToast]
+    [
+      runtimeMode,
+      data,
+      mutateActiveDemoWorkspace,
+      activeWorkspace,
+      loadActivitiesForWorkspace,
+      handleUnauthorizedError,
+      showToast,
+    ]
   );
 
   const updateActivity = useCallback(
-    (activityId: string, input: UpdateActivityInput) => {
-      mutateActiveDemoWorkspace((prev) =>
-        updateActivityInWorkspace(prev, activityId, input)
-      );
-      showToast(`Perubahan pada "${input.title.trim()}" tersimpan.`);
+    async (
+      activityId: string,
+      input: UpdateActivityInput
+    ): Promise<ActivityMutationResult<DemoActivity>> => {
+      if (runtimeMode === "local_demo") {
+        mutateActiveDemoWorkspace((prev) =>
+          updateActivityInWorkspace(prev, activityId, input)
+        );
+        const existing = data.activities.find((a) => a.id === activityId);
+        showToast(`Perubahan pada "${input.title.trim()}" tersimpan.`);
+        return {
+          ok: true,
+          activity: existing
+            ? {
+                ...existing,
+                title: input.title.trim(),
+                period: input.period.trim() || existing.period,
+                description: input.description.trim(),
+                location: input.location.trim() || existing.location,
+                status: input.status,
+                startDate: input.startDate,
+                endDate: input.endDate,
+                chairName: input.chairName.trim(),
+              }
+            : {
+                id: activityId,
+                title: input.title.trim(),
+                period: input.period.trim(),
+                description: input.description.trim(),
+                location: input.location.trim(),
+                status: input.status,
+                startDate: input.startDate,
+                endDate: input.endDate,
+                chairName: input.chairName.trim(),
+                divisions: [],
+                tasks: [],
+                documents: [],
+                externalMemberIds: [],
+              },
+        };
+      }
+
+      if (!activeWorkspace) {
+        return { ok: false, error: "Ruang kerja aktif tidak ditemukan." };
+      }
+      if (!isEditableActivityStatus(input.status)) {
+        return {
+          ok: false,
+          error:
+            "Gunakan tindakan Arsipkan untuk mengarsipkan kegiatan secara permanen.",
+        };
+      }
+
+      const wsId = activeWorkspace.id;
+      const editableStatus = input.status;
+      const result = await executeProductionActivityMutation({
+        run: () =>
+          apiUpdateWorkspaceActivity(wsId, activityId, {
+            title: input.title.trim(),
+            chairName: input.chairName.trim(),
+            startDate: input.startDate,
+            endDate: input.endDate,
+            status: editableStatus,
+            description: input.description.trim(),
+            period: input.period.trim() || null,
+            location: input.location.trim() || null,
+          }),
+        onSuccess: async (updated) => {
+          setProdActivities((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          showToast(`Perubahan pada "${updated.title}" tersimpan.`);
+          await loadActivitiesForWorkspace(wsId);
+        },
+        onUnauthorized: handleUnauthorizedError,
+        onForbiddenRefresh: () => loadActivitiesForWorkspace(wsId),
+        fallbackError: "Gagal menyimpan perubahan kegiatan.",
+      });
+
+      if (!result.ok) {
+        return result;
+      }
+      return {
+        ok: true,
+        activity: toProjectedDemoActivity(result.activity),
+      };
     },
-    [mutateActiveDemoWorkspace, showToast]
+    [
+      runtimeMode,
+      data.activities,
+      mutateActiveDemoWorkspace,
+      activeWorkspace,
+      loadActivitiesForWorkspace,
+      handleUnauthorizedError,
+      showToast,
+    ]
+  );
+
+  const archiveActivity = useCallback(
+    async (
+      activityId: string
+    ): Promise<ActivityMutationResult<ActivitySummaryDTO | DemoActivity>> => {
+      if (runtimeMode === "local_demo") {
+        mutateActiveDemoWorkspace((prev) =>
+          updateActivityStatusInWorkspace(prev, activityId, "archived")
+        );
+        const existing = data.activities.find((a) => a.id === activityId);
+        showToast("Kegiatan berhasil diarsipkan (hanya baca).");
+        return {
+          ok: true,
+          activity: existing
+            ? { ...existing, status: "archived" }
+            : {
+                id: activityId,
+                title: "",
+                period: "",
+                description: "",
+                location: "",
+                status: "archived",
+                startDate: "",
+                endDate: "",
+                chairName: "",
+                divisions: [],
+                tasks: [],
+                documents: [],
+                externalMemberIds: [],
+              },
+        };
+      }
+
+      if (!activeWorkspace) {
+        return { ok: false, error: "Ruang kerja aktif tidak ditemukan." };
+      }
+
+      const wsId = activeWorkspace.id;
+      return executeProductionActivityMutation({
+        run: () => apiArchiveWorkspaceActivity(wsId, activityId),
+        onSuccess: async (archived) => {
+          setProdActivities((prev) =>
+            prev.map((item) => (item.id === archived.id ? archived : item))
+          );
+          showToast(`Kegiatan "${archived.title}" diarsipkan (hanya baca).`);
+          await loadActivitiesForWorkspace(wsId);
+        },
+        onUnauthorized: handleUnauthorizedError,
+        onForbiddenRefresh: () => loadActivitiesForWorkspace(wsId),
+        fallbackError: "Gagal mengarsipkan kegiatan.",
+      });
+    },
+    [
+      runtimeMode,
+      data.activities,
+      mutateActiveDemoWorkspace,
+      activeWorkspace,
+      loadActivitiesForWorkspace,
+      handleUnauthorizedError,
+      showToast,
+    ]
   );
 
   const updateActivityStatus = useCallback(
-    (activityId: string, status: DemoActivityStatus) => {
-      mutateActiveDemoWorkspace((prev) =>
-        updateActivityStatusInWorkspace(prev, activityId, status)
-      );
-      const labelMap: Record<DemoActivityStatus, string> = {
-        active: "Aktif",
-        planned: "Direncanakan",
-        completed: "Selesai",
-        archived: "Diarsipkan (Hanya Baca)",
-      };
-      showToast(`Status kegiatan diperbarui menjadi ${labelMap[status]}.`);
+    async (
+      activityId: string,
+      status: DemoActivityStatus
+    ): Promise<AuthActionResult> => {
+      if (runtimeMode === "local_demo") {
+        mutateActiveDemoWorkspace((prev) =>
+          updateActivityStatusInWorkspace(prev, activityId, status)
+        );
+        const labelMap: Record<DemoActivityStatus, string> = {
+          active: "Aktif",
+          planned: "Direncanakan",
+          completed: "Selesai",
+          archived: "Diarsipkan (Hanya Baca)",
+        };
+        showToast(`Status kegiatan diperbarui menjadi ${labelMap[status]}.`);
+        return { ok: true };
+      }
+
+      if (!activeWorkspace) {
+        return { ok: false, error: "Ruang kerja aktif tidak ditemukan." };
+      }
+      if (!isEditableActivityStatus(status)) {
+        return {
+          ok: false,
+          error:
+            "Pengarsipan kegiatan harus dilakukan melalui konfirmasi Arsipkan.",
+        };
+      }
+
+      const current = prodActivityById.get(activityId);
+      if (!current) {
+        return { ok: false, error: "Kegiatan tidak ditemukan." };
+      }
+      if (current.isArchived || !current.canEdit) {
+        return {
+          ok: false,
+          error: "Kegiatan bersifat hanya baca dan tidak dapat diubah.",
+        };
+      }
+
+      const wsId = activeWorkspace.id;
+      const result = await executeProductionActivityMutation({
+        run: () =>
+          apiUpdateWorkspaceActivity(wsId, activityId, {
+            title: current.title,
+            chairName: current.chairName,
+            startDate: current.startDate,
+            endDate: current.endDate,
+            status,
+            description: current.description,
+            period: current.period,
+            location: current.location,
+          }),
+        onSuccess: async (updated) => {
+          setProdActivities((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          const labelMap: Record<DemoActivityStatus, string> = {
+            active: "Aktif",
+            planned: "Direncanakan",
+            completed: "Selesai",
+            archived: "Diarsipkan (Hanya Baca)",
+          };
+          showToast(`Status kegiatan diperbarui menjadi ${labelMap[updated.status]}.`);
+          await loadActivitiesForWorkspace(wsId);
+        },
+        onUnauthorized: handleUnauthorizedError,
+        onForbiddenRefresh: () => loadActivitiesForWorkspace(wsId),
+        fallbackError: "Gagal memperbarui status kegiatan.",
+      });
+
+      if (!result.ok) {
+        showToast(result.error);
+        return { ok: false, error: result.error };
+      }
+      return { ok: true };
     },
-    [mutateActiveDemoWorkspace, showToast]
+    [
+      runtimeMode,
+      mutateActiveDemoWorkspace,
+      activeWorkspace,
+      prodActivityById,
+      loadActivitiesForWorkspace,
+      handleUnauthorizedError,
+      showToast,
+    ]
   );
 
   const deleteActivity = useCallback(
     (activityId: string) => {
+      // Production activities are strictly archive-only; hard delete is local_demo only.
+      if (runtimeMode !== "local_demo") return;
       const target = data.activities.find((a) => a.id === activityId);
       mutateActiveDemoWorkspace((prev) =>
         deleteActivityInWorkspace(prev, activityId)
@@ -802,36 +1275,39 @@ export function DemoProvider({
         showToast(`Kegiatan "${target.title}" dihapus dari data demo.`);
       }
     },
-    [data.activities, mutateActiveDemoWorkspace, showToast]
+    [runtimeMode, data.activities, mutateActiveDemoWorkspace, showToast]
   );
 
   const updateTaskStatus = useCallback(
     (activityId: string, taskId: string, status: DemoTaskStatus) => {
+      if (runtimeMode !== "local_demo") return;
       mutateActiveDemoWorkspace((prev) =>
         updateTaskStatusInWorkspace(prev, activityId, taskId, status)
       );
     },
-    [mutateActiveDemoWorkspace]
+    [runtimeMode, mutateActiveDemoWorkspace]
   );
 
   const addTask = useCallback(
     (activityId: string, input: CreateTaskInput) => {
+      if (runtimeMode !== "local_demo") return;
       mutateActiveDemoWorkspace((prev) =>
         addTaskInWorkspace(prev, activityId, input)
       );
       showToast(`Tugas "${input.title.trim()}" ditambahkan.`);
     },
-    [mutateActiveDemoWorkspace, showToast]
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
   );
 
   const addDocumentLink = useCallback(
     (activityId: string, input: CreateDocumentLinkInput) => {
+      if (runtimeMode !== "local_demo") return;
       mutateActiveDemoWorkspace((prev) =>
         addDocumentLinkInWorkspace(prev, activityId, input, referenceDate)
       );
       showToast(`Tautan dokumen "${input.title.trim()}" ditambahkan.`);
     },
-    [mutateActiveDemoWorkspace, referenceDate, showToast]
+    [runtimeMode, mutateActiveDemoWorkspace, referenceDate, showToast]
   );
 
   const resetDemoData = useCallback(() => {
@@ -883,6 +1359,12 @@ export function DemoProvider({
       signOut,
       signInDemoQuick,
       data,
+      prodActivities: scopedProdActivities,
+      activitiesLoading,
+      activitiesError,
+      reloadActivities,
+      canCreateActivity,
+      getProductionActivityMeta,
       referenceDate,
       isHydrated,
       toastMessage,
@@ -890,6 +1372,7 @@ export function DemoProvider({
       createActivity,
       updateActivity,
       updateActivityStatus,
+      archiveActivity,
       deleteActivity,
       updateTaskStatus,
       addTask,
@@ -914,6 +1397,12 @@ export function DemoProvider({
       signOut,
       signInDemoQuick,
       data,
+      scopedProdActivities,
+      activitiesLoading,
+      activitiesError,
+      reloadActivities,
+      canCreateActivity,
+      getProductionActivityMeta,
       referenceDate,
       isHydrated,
       toastMessage,
@@ -921,6 +1410,7 @@ export function DemoProvider({
       createActivity,
       updateActivity,
       updateActivityStatus,
+      archiveActivity,
       deleteActivity,
       updateTaskStatus,
       addTask,

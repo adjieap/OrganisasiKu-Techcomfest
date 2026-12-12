@@ -41,6 +41,66 @@ export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
 export const MEMBERSHIP_STATUSES = ["active", "inactive", "revoked"] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 
+/**
+ * Canonical activity (`Program Kerja / Kegiatan`) lifecycle statuses.
+ * `archived` is irreversible and read-only; `archived_at` is the authoritative
+ * archive lock timestamp.
+ */
+export const ACTIVITY_STATUSES = [
+  "planned",
+  "active",
+  "completed",
+  "archived",
+] as const;
+export type ActivityStatus = (typeof ACTIVITY_STATUSES)[number];
+
+export const EDITABLE_ACTIVITY_STATUSES = [
+  "planned",
+  "active",
+  "completed",
+] as const;
+export type EditableActivityStatus =
+  (typeof EDITABLE_ACTIVITY_STATUSES)[number];
+
+const ACTIVITY_STATUS_SET: ReadonlySet<string> = new Set(ACTIVITY_STATUSES);
+const EDITABLE_ACTIVITY_STATUS_SET: ReadonlySet<string> = new Set(
+  EDITABLE_ACTIVITY_STATUSES
+);
+
+export function isActivityStatus(value: unknown): value is ActivityStatus {
+  return typeof value === "string" && ACTIVITY_STATUS_SET.has(value);
+}
+
+export function isEditableActivityStatus(
+  value: unknown
+): value is EditableActivityStatus {
+  return typeof value === "string" && EDITABLE_ACTIVITY_STATUS_SET.has(value);
+}
+
+/**
+ * ISO 8601 calendar date string (`YYYY-MM-DD`) backed by PostgreSQL `date`
+ * columns (`mode: "string"`) to avoid UTC day-shift bugs.
+ */
+export type IsoDateString = string;
+
+/**
+ * Discriminated archive lock state guaranteeing that an archived activity
+ * (`archivedAt !== null`) cannot be confused with an editable activity status.
+ */
+export type ActivityArchiveState =
+  | {
+      readonly isArchived: false;
+      readonly status: EditableActivityStatus;
+      readonly archivedAt: null;
+      readonly archivedByUserId: null;
+    }
+  | {
+      readonly isArchived: true;
+      readonly status: "archived";
+      readonly archivedAt: Date;
+      readonly archivedByUserId: string | null;
+    };
+
 export const DOCUMENT_CATEGORIES = [
   "proposal",
   "surat",

@@ -574,6 +574,21 @@ a {
   border-color: #7d1b1b;
 }
 
+.btn-archive-confirm {
+  background-color: #7c4a12;
+  color: #ffffff;
+  border-color: #7c4a12;
+}
+
+.btn-archive-confirm:hover:not(:disabled) {
+  background-color: #633a0d;
+  border-color: #633a0d;
+}
+
+.btn-archive-confirm:active:not(:disabled) {
+  background-color: #4f2e0a;
+}
+
 .btn-danger-ghost {
   background-color: transparent;
   color: var(--status-danger-text);
@@ -764,7 +779,7 @@ a {
 /* Split operational layout */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(280px, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -827,7 +842,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 155px;
+  min-width: 0;
 }
 
 .progress-row {
@@ -882,8 +897,8 @@ a {
 
 .activity-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(135px, 0.9fr) minmax(170px, 1fr) 78px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 2.15fr) minmax(115px, 0.95fr) minmax(135px, 0.95fr) 68px;
+  gap: 14px;
   align-items: center;
   padding: 14px 18px;
   border-bottom: 1px solid var(--border-subtle);
@@ -900,8 +915,8 @@ a {
 
 .activity-row-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(135px, 0.9fr) minmax(170px, 1fr) 78px;
-  gap: 16px;
+  grid-template-columns: minmax(0, 2.15fr) minmax(115px, 0.95fr) minmax(135px, 0.95fr) 68px;
+  gap: 14px;
   padding: 10px 18px;
   background-color: #f9faf7;
   border-bottom: 1px solid var(--border-subtle);
@@ -912,7 +927,8 @@ a {
 
 .activity-row-header.manage,
 .activity-row.manage {
-  grid-template-columns: minmax(0, 1.55fr) minmax(130px, 0.85fr) minmax(170px, 0.95fr) 216px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(120px, 0.8fr) minmax(145px, 0.9fr) minmax(256px, auto);
+  gap: 16px;
 }
 
 .activity-main {
@@ -951,6 +967,7 @@ a {
 }
 
 .date-col {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -968,7 +985,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 
 /* Dashboard compact lists */

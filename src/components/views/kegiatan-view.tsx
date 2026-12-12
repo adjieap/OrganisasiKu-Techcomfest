@@ -5,14 +5,17 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 import {
   ActivityFormModal,
+  ArchiveActivityDialog,
   DeleteActivityDialog,
 } from "@/components/activity-modal";
 import { AppShell } from "@/components/app-shell";
 import { useDemoWorkspace } from "@/components/demo-provider";
 import {
+  AlertIcon,
   EditIcon,
   LockIcon,
   PlusIcon,
+  RefreshIcon,
   SearchIcon,
   TrashIcon,
 } from "@/components/icons";
@@ -48,10 +51,17 @@ function KegiatanContent() {
     : "all";
 
   const {
+    runtimeMode,
     data,
+    activitiesLoading,
+    activitiesError,
+    reloadActivities,
+    canCreateActivity,
+    getProductionActivityMeta,
     referenceDate,
     createActivity,
     updateActivity,
+    archiveActivity,
     deleteActivity,
   } = useDemoWorkspace();
 
@@ -65,6 +75,7 @@ function KegiatanContent() {
     activity: DemoActivity | null;
   }>({ open: false, mode: "create", activity: null });
 
+  const [archiveTarget, setArchiveTarget] = useState<DemoActivity | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DemoActivity | null>(null);
 
   const periods = useMemo(() => {
@@ -119,16 +130,18 @@ function KegiatanContent() {
       title="Program Kerja & Kegiatan"
       subtitle={`Kelola kegiatan, jadwal pelaksanaan, dan Event Health · ${data.organization.shortName}`}
       actions={
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() =>
-            setFormModalState({ open: true, mode: "create", activity: null })
-          }
-        >
-          <PlusIcon size={15} />
-          <span>Buat Kegiatan</span>
-        </button>
+        canCreateActivity ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              setFormModalState({ open: true, mode: "create", activity: null })
+            }
+          >
+            <PlusIcon size={15} />
+            <span>Buat Kegiatan</span>
+          </button>
+        ) : undefined
       }
     >
       <section className="panel" aria-label="Pencarian dan filter kegiatan">
@@ -145,7 +158,7 @@ function KegiatanContent() {
                 id="search-activities"
                 type="search"
                 className="input search-input"
-                placeholder="Cari nama kegiatan, ketua panitia, atau lokasi..."
+                placeholder="Cari kegiatan, ketua, atau lokasi..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -214,11 +227,38 @@ function KegiatanContent() {
           </div>
         </div>
 
-        {filteredActivities.length === 0 ? (
+        {runtimeMode === "production_auth" && activitiesError ? (
+          <div className="empty-state" role="alert">
+            <AlertIcon size={22} style={{ color: "var(--status-danger-text)" }} />
+            <h3 className="empty-title">Gagal memuat daftar kegiatan</h3>
+            <p className="empty-desc">{activitiesError}</p>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ marginTop: 8 }}
+              onClick={() => void reloadActivities()}
+            >
+              <RefreshIcon size={14} />
+              <span>Muat Ulang</span>
+            </button>
+          </div>
+        ) : runtimeMode === "production_auth" && activitiesLoading && data.activities.length === 0 ? (
+          <div className="empty-state" role="status" aria-live="polite">
+            <p className="empty-desc">Memuat daftar kegiatan ruang kerja...</p>
+          </div>
+        ) : filteredActivities.length === 0 ? (
           <div className="empty-state">
-            <h3 className="empty-title">Tidak ada kegiatan yang sesuai filter</h3>
+            <h3 className="empty-title">
+              {data.activities.length === 0
+                ? "Belum ada kegiatan pada ruang kerja ini"
+                : "Tidak ada kegiatan yang sesuai filter"}
+            </h3>
             <p className="empty-desc">
-              Ubah kata kunci pencarian, pilih tab status lain, atau buat kegiatan baru untuk ruang kerja ini.
+              {data.activities.length === 0
+                ? canCreateActivity
+                  ? "Buat kegiatan pertama untuk mulai mengelola program kerja ruang kerja ini."
+                  : "Anda memiliki akses baca pada ruang kerja ini. Hubungi admin ruang kerja untuk menambahkan kegiatan."
+                : "Ubah kata kunci pencarian atau pilih tab status lain."}
             </p>
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap", justifyContent: "center" }}>
               {(searchQuery || statusFilter !== "all" || periodFilter !== "all") ? (
@@ -234,16 +274,18 @@ function KegiatanContent() {
                   Atur Ulang Filter
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() =>
-                  setFormModalState({ open: true, mode: "create", activity: null })
-                }
-              >
-                <PlusIcon size={14} />
-                <span>Buat Kegiatan</span>
-              </button>
+              {canCreateActivity ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() =>
+                    setFormModalState({ open: true, mode: "create", activity: null })
+                  }
+                >
+                  <PlusIcon size={14} />
+                  <span>Buat Kegiatan</span>
+                </button>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -257,7 +299,19 @@ function KegiatanContent() {
 
             {filteredActivities.map((activity) => {
               const health = calculateActivityHealth(activity, referenceDate);
-              const isArchived = activity.status === "archived";
+              const prodMeta = getProductionActivityMeta(activity.id);
+              const isArchived =
+                runtimeMode === "production_auth"
+                  ? (prodMeta?.isArchived ?? activity.status === "archived")
+                  : activity.status === "archived";
+              const canEdit =
+                runtimeMode === "production_auth"
+                  ? Boolean(prodMeta?.canEdit) && !isArchived
+                  : !isArchived;
+              const canArchive =
+                runtimeMode === "production_auth"
+                  ? Boolean(prodMeta?.canArchive) && !isArchived
+                  : false;
 
               return (
                 <div key={activity.id} className="activity-row manage">
@@ -270,19 +324,25 @@ function KegiatanContent() {
                     </div>
                     <div className="activity-meta-line">
                       <span>Ketua: {activity.chairName}</span>
-                      <span className="tabular-nums">
-                        {activity.divisions.length} divisi
-                      </span>
-                      <span className="tabular-nums">
-                        {activity.documents.length} dokumen
-                      </span>
-                      <span>Periode {activity.period}</span>
+                      {runtimeMode === "local_demo" ? (
+                        <>
+                          <span className="tabular-nums">
+                            {activity.divisions.length} divisi
+                          </span>
+                          <span className="tabular-nums">
+                            {activity.documents.length} dokumen
+                          </span>
+                        </>
+                      ) : null}
+                      {activity.period ? <span>Periode {activity.period}</span> : null}
                     </div>
                   </div>
 
                   <div className="date-col">
                     <span>{formatDateRange(activity.startDate, activity.endDate)}</span>
-                    <span className="date-sub">{activity.location}</span>
+                    <span className="date-sub">
+                      {activity.location || "Lokasi belum ditentukan"}
+                    </span>
                   </div>
 
                   <EventHealthProgress health={health} />
@@ -304,6 +364,39 @@ function KegiatanContent() {
                         <LockIcon size={13} />
                         <span>Terkunci</span>
                       </span>
+                    ) : runtimeMode === "production_auth" ? (
+                      <>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              setFormModalState({
+                                open: true,
+                                mode: "edit",
+                                activity,
+                              })
+                            }
+                            aria-label={`Ubah ${activity.title}`}
+                            title="Ubah kegiatan"
+                          >
+                            <EditIcon size={14} />
+                            <span>Ubah</span>
+                          </button>
+                        ) : null}
+                        {canArchive ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setArchiveTarget(activity)}
+                            aria-label={`Arsipkan ${activity.title}`}
+                            title="Arsipkan kegiatan (permanen)"
+                          >
+                            <LockIcon size={14} />
+                            <span>Arsipkan</span>
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <>
                         <button
@@ -345,6 +438,7 @@ function KegiatanContent() {
       <ActivityFormModal
         isOpen={formModalState.open}
         mode={formModalState.mode}
+        runtimeMode={runtimeMode}
         initialActivity={formModalState.activity}
         defaultPeriod={data.organization.activePeriod}
         defaultStartDate={addDaysToIso(referenceDate, 7)}
@@ -356,11 +450,19 @@ function KegiatanContent() {
         onUpdate={updateActivity}
       />
 
-      <DeleteActivityDialog
-        activity={deleteTarget}
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={deleteActivity}
-      />
+      {runtimeMode === "production_auth" ? (
+        <ArchiveActivityDialog
+          activity={archiveTarget}
+          onCancel={() => setArchiveTarget(null)}
+          onConfirm={archiveActivity}
+        />
+      ) : (
+        <DeleteActivityDialog
+          activity={deleteTarget}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={deleteActivity}
+        />
+      )}
     </AppShell>
   );
 }
@@ -371,7 +473,7 @@ export default function KegiatanPage() {
       fallback={
         <AppShell title="Program Kerja & Kegiatan">
           <div className="panel">
-            <div className="panel-body">Memuat daftar kegiatan demo...</div>
+            <div className="panel-body">Memuat daftar kegiatan...</div>
           </div>
         </AppShell>
       }

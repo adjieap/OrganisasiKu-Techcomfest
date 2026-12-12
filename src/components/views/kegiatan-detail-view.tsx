@@ -2,10 +2,16 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
-import { ActivityFormModal } from "@/components/activity-modal";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  ActivityFormModal,
+  ArchiveActivityDialog,
+} from "@/components/activity-modal";
 import { AppShell } from "@/components/app-shell";
-import { useDemoWorkspace } from "@/components/demo-provider";
+import {
+  toProjectedDemoActivity,
+  useDemoWorkspace,
+} from "@/components/demo-provider";
 import {
   AlertIcon,
   ChevronRightIcon,
@@ -13,13 +19,18 @@ import {
   ExternalLinkIcon,
   LockIcon,
   PlusIcon,
+  RefreshIcon,
 } from "@/components/icons";
 import {
   ActivityStatusBadge,
   DocumentCategoryBadge,
-  EventHealthBadge,
   EventHealthProgress,
 } from "@/components/status-badges";
+import {
+  apiGetWorkspaceActivity,
+  createStaleRequestGuard,
+} from "@/lib/api/activities";
+import { ClientApiError } from "@/lib/auth/client";
 import {
   addDaysToIso,
   calculateActivityHealth,
@@ -35,29 +46,124 @@ import {
   type DemoDocumentLink,
   type DemoTaskStatus,
 } from "@/lib/demo";
+import type { ActivitySummaryDTO } from "@/types/activity";
 
 export default function KegiatanDetailPage() {
   const params = useParams<{ id: string }>();
   const activityId = typeof params.id === "string" ? params.id : "";
 
   const {
+    runtimeMode,
+    sessionStatus,
+    activeWorkspace,
     data,
+    getProductionActivityMeta,
     referenceDate,
     createActivity,
     updateActivity,
     updateActivityStatus,
+    archiveActivity,
     updateTaskStatus,
     addTask,
     addDocumentLink,
   } = useDemoWorkspace();
 
-  const activity = useMemo(
-    () => data.activities.find((item) => item.id === activityId) ?? null,
-    [data.activities, activityId],
+  const isProduction = runtimeMode === "production_auth";
+
+  // Dedicated detail fetch in production_auth so direct loads and concurrent archive states stay authoritative
+  const [prodDetail, setProdDetail] = useState<ActivitySummaryDTO | null>(null);
+  const [prodDetailScopeKey, setProdDetailScopeKey] = useState<string | null>(
+    null
   );
+  const [detailLoading, setDetailLoading] = useState<boolean>(isProduction);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailNotFound, setDetailNotFound] = useState<boolean>(false);
+  const detailGuardRef = useRef(createStaleRequestGuard());
+  const detailAbortRef = useRef<AbortController | null>(null);
+
+  const scopeKey = activeWorkspace ? `${activeWorkspace.id}:${activityId}` : null;
+
+  const loadProductionDetail = useCallback(async () => {
+    if (!isProduction || sessionStatus !== "authenticated" || !activeWorkspace || !activityId) {
+      return;
+    }
+    const key = `${activeWorkspace.id}:${activityId}`;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    const seq = detailGuardRef.current.begin(key);
+
+    setDetailLoading(true);
+    setDetailError(null);
+    setDetailNotFound(false);
+
+    try {
+      const fetched = await apiGetWorkspaceActivity(
+        activeWorkspace.id,
+        activityId,
+        { signal: controller.signal }
+      );
+      if (!detailGuardRef.current.isCurrent(seq, key)) return;
+      setProdDetail(fetched);
+      setProdDetailScopeKey(key);
+      setDetailLoading(false);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (!detailGuardRef.current.isCurrent(seq, key)) return;
+      if (error instanceof ClientApiError && error.status === 404) {
+        setProdDetail(null);
+        setProdDetailScopeKey(key);
+        setDetailNotFound(true);
+        setDetailLoading(false);
+        return;
+      }
+      setProdDetail(null);
+      setProdDetailScopeKey(key);
+      setDetailError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memuat detail kegiatan."
+      );
+      setDetailLoading(false);
+    }
+  }, [isProduction, sessionStatus, activeWorkspace, activityId]);
+
+  useEffect(() => {
+    if (!isProduction) return;
+    if (sessionStatus !== "authenticated" || !activeWorkspace || !activityId) {
+      detailAbortRef.current?.abort();
+      detailGuardRef.current.invalidate();
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setProdDetail(null);
+      setProdDetailScopeKey(null);
+      setDetailLoading(false);
+      return;
+    }
+    void loadProductionDetail();
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, [isProduction, sessionStatus, activeWorkspace, activityId, loadProductionDetail]);
+
+  const syncedProdMeta = useMemo(() => {
+    if (!isProduction) return null;
+    if (prodDetail && prodDetailScopeKey === scopeKey) {
+      return prodDetail;
+    }
+    return getProductionActivityMeta(activityId);
+  }, [isProduction, prodDetail, prodDetailScopeKey, scopeKey, getProductionActivityMeta, activityId]);
+
+  const activity = useMemo(() => {
+    if (isProduction) {
+      return syncedProdMeta ? toProjectedDemoActivity(syncedProdMeta) : null;
+    }
+    return data.activities.find((item) => item.id === activityId) ?? null;
+  }, [isProduction, syncedProdMeta, data.activities, activityId]);
 
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
   const [editOpen, setEditOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
 
   // Inline add task state
   const [showAddTask, setShowAddTask] = useState(false);
@@ -81,14 +187,55 @@ export default function KegiatanDetailPage() {
     [data.members],
   );
 
-  if (!activity) {
+  if (isProduction && detailLoading && !activity) {
+    return (
+      <AppShell title="Detail Kegiatan">
+        <div className="panel">
+          <div className="empty-state" role="status" aria-live="polite">
+            <p className="empty-desc">Memuat detail kegiatan...</p>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (isProduction && detailError && !activity) {
+    return (
+      <AppShell title="Detail Kegiatan">
+        <div className="panel">
+          <div className="empty-state" role="alert">
+            <AlertIcon size={22} style={{ color: "var(--status-danger-text)" }} />
+            <h2 className="empty-title">Gagal memuat detail kegiatan</h2>
+            <p className="empty-desc">{detailError}</p>
+            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void loadProductionDetail()}
+              >
+                <RefreshIcon size={14} />
+                <span>Muat Ulang</span>
+              </button>
+              <Link href="/kegiatan" className="btn btn-primary btn-sm">
+                Kembali ke Daftar Kegiatan
+              </Link>
+            </div>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (!activity || (isProduction && detailNotFound)) {
     return (
       <AppShell title="Kegiatan Tidak Ditemukan">
         <div className="panel">
           <div className="empty-state">
             <h2 className="empty-title">Data kegiatan tidak ditemukan</h2>
             <p className="empty-desc">
-              Kegiatan mungkin telah dihapus dari data demo lokal atau alamat tautan tidak valid.
+              {isProduction
+                ? "Kegiatan tidak ditemukan pada ruang kerja aktif Anda atau alamat tautan tidak valid."
+                : "Kegiatan mungkin telah dihapus dari data demo lokal atau alamat tautan tidak valid."}
             </p>
             <Link href="/kegiatan" className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
               Kembali ke Daftar Kegiatan
@@ -99,7 +246,18 @@ export default function KegiatanDetailPage() {
     );
   }
 
-  const isArchived = activity.status === "archived";
+  const isArchived = isProduction
+    ? (syncedProdMeta?.isArchived ?? activity.status === "archived")
+    : activity.status === "archived";
+  const canEdit = isProduction
+    ? Boolean(syncedProdMeta?.canEdit) && !isArchived
+    : !isArchived;
+  const canArchive = isProduction
+    ? Boolean(syncedProdMeta?.canArchive) && !isArchived
+    : false;
+  const archivedAtDate = syncedProdMeta?.archivedAt
+    ? syncedProdMeta.archivedAt.slice(0, 10)
+    : null;
   const health = calculateActivityHealth(activity, referenceDate);
   const divisionMap = new Map(activity.divisions.map((div) => [div.id, div.name]));
 
@@ -183,25 +341,56 @@ export default function KegiatanDetailPage() {
     setShowAddDoc(false);
   };
 
+  const handleStatusChange = async (nextStatus: DemoActivityStatus) => {
+    if (isArchived || !canEdit || statusUpdating) return;
+    if (isProduction && nextStatus === "archived") {
+      setArchiveOpen(true);
+      return;
+    }
+    setStatusUpdating(true);
+    try {
+      await updateActivityStatus(activity.id, nextStatus);
+      if (isProduction) {
+        await loadProductionDetail();
+      }
+    } finally {
+      setStatusUpdating(false);
+    }
+  };
+
   return (
     <AppShell
       title="Detail Kegiatan"
-      subtitle={`Periode ${activity.period} · Ketua Panitia: ${activity.chairName}`}
+      subtitle={`${activity.period ? `Periode ${activity.period} · ` : ""}Ketua Panitia: ${activity.chairName}`}
       actions={
-        !isArchived ? (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setEditOpen(true)}
-          >
-            <EditIcon size={15} />
-            <span>Ubah Kegiatan</span>
-          </button>
-        ) : (
+        isArchived ? (
           <span className="badge badge-archive" style={{ padding: "6px 11px" }}>
             <LockIcon size={14} />
             <span>Arsip · Hanya Baca</span>
           </span>
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {canEdit ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setEditOpen(true)}
+              >
+                <EditIcon size={15} />
+                <span>Ubah Kegiatan</span>
+              </button>
+            ) : null}
+            {canArchive ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setArchiveOpen(true)}
+              >
+                <LockIcon size={15} />
+                <span>Arsipkan</span>
+              </button>
+            ) : null}
+          </div>
         )
       }
     >
@@ -219,8 +408,21 @@ export default function KegiatanDetailPage() {
         <div className="detail-banner" role="note">
           <LockIcon size={16} style={{ flexShrink: 0 }} />
           <span>
-            Kegiatan ini berada di <strong>Arsip In-App (Hanya Baca)</strong>. Data program,
-            tugas, dan tautan dokumen tetap dapat dilihat namun tidak dapat diubah.
+            Kegiatan ini berada di <strong>Arsip In-App (Hanya Baca)</strong>
+            {archivedAtDate
+              ? ` sejak ${formatIndonesianDate(archivedAtDate)}`
+              : ""}
+            . Pengarsipan bersifat permanen — data kegiatan tetap dapat dilihat
+            namun tidak dapat diubah.
+          </span>
+        </div>
+      ) : isProduction && !canEdit ? (
+        <div className="detail-banner" role="note">
+          <LockIcon size={16} style={{ flexShrink: 0 }} />
+          <span>
+            Anda memiliki akses baca (<strong>Anggota Internal</strong>) pada
+            kegiatan ini. Perubahan atau pengarsipan hanya dapat dilakukan oleh
+            admin ruang kerja.
           </span>
         </div>
       ) : null}
@@ -249,26 +451,30 @@ export default function KegiatanDetailPage() {
               </p>
             </div>
 
-            <div className="detail-controls">
-              <label htmlFor="detail-status-select" className="sr-only">
-                Ubah status kegiatan
-              </label>
-              <select
-                id="detail-status-select"
-                className="select"
-                style={{ width: "auto", minWidth: 165 }}
-                value={activity.status}
-                disabled={isArchived}
-                onChange={(e) =>
-                  updateActivityStatus(activity.id, e.target.value as DemoActivityStatus)
-                }
-              >
-                <option value="planned">Status: Direncanakan</option>
-                <option value="active">Status: Aktif</option>
-                <option value="completed">Status: Selesai</option>
-                <option value="archived">Status: Diarsipkan</option>
-              </select>
-            </div>
+            {canEdit ? (
+              <div className="detail-controls">
+                <label htmlFor="detail-status-select" className="sr-only">
+                  Ubah status kegiatan
+                </label>
+                <select
+                  id="detail-status-select"
+                  className="select"
+                  style={{ width: "auto", minWidth: 165 }}
+                  value={activity.status}
+                  disabled={isArchived || statusUpdating}
+                  onChange={(e) =>
+                    void handleStatusChange(e.target.value as DemoActivityStatus)
+                  }
+                >
+                  <option value="planned">Status: Direncanakan</option>
+                  <option value="active">Status: Aktif</option>
+                  <option value="completed">Status: Selesai</option>
+                  {!isProduction ? (
+                    <option value="archived">Status: Diarsipkan</option>
+                  ) : null}
+                </select>
+              </div>
+            ) : null}
           </div>
 
           <div className="detail-meta-grid">
@@ -280,7 +486,9 @@ export default function KegiatanDetailPage() {
             </div>
             <div className="meta-item">
               <span className="meta-label">Lokasi</span>
-              <span className="meta-value">{activity.location}</span>
+              <span className="meta-value">
+                {activity.location || "Lokasi belum ditentukan"}
+              </span>
             </div>
             <div className="meta-item">
               <span className="meta-label">Ketua Panitia</span>
@@ -289,15 +497,14 @@ export default function KegiatanDetailPage() {
             <div className="meta-item">
               <span className="meta-label">Event Health</span>
               <div style={{ marginTop: 2 }}>
-                <EventHealthProgress health={health} showBadge={false} />
-                <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <EventHealthBadge health={health} />
-                  {health.cancelledCount > 0 ? (
+                <EventHealthProgress health={health} showBadge={true} />
+                {health.cancelledCount > 0 ? (
+                  <div style={{ marginTop: 4 }}>
                     <span className="kpi-meta">
                       {health.cancelledCount} dibatalkan (dikecualikan)
                     </span>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -313,10 +520,12 @@ export default function KegiatanDetailPage() {
                   Task and Monitoring
                 </h2>
                 <p className="panel-subtitle">
-                  Perbarui status tugas untuk langsung menghitung ulang Event Health dan Dashboard.
+                  {isProduction
+                    ? "Modul pengelolaan tugas belum tersedia pada tahap ini."
+                    : "Perbarui status tugas untuk langsung menghitung ulang Event Health dan Dashboard."}
                 </p>
               </div>
-              {!isArchived ? (
+              {!isProduction && !isArchived ? (
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -453,11 +662,17 @@ export default function KegiatanDetailPage() {
 
             {filteredTasks.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">Belum ada tugas pada tampilan ini</h3>
+                <h3 className="empty-title">
+                  {isProduction
+                    ? "Modul Task and Monitoring belum aktif"
+                    : "Belum ada tugas pada tampilan ini"}
+                </h3>
                 <p className="empty-desc">
-                  {isArchived
-                    ? "Tidak ada catatan tugas pada divisi ini."
-                    : "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."}
+                  {isProduction
+                    ? "Pengelolaan tugas per divisi dan indikator Event Health akan diaktifkan pada milestone berikutnya."
+                    : isArchived
+                      ? "Tidak ada catatan tugas pada divisi ini."
+                      : "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."}
                 </p>
               </div>
             ) : (
@@ -543,10 +758,12 @@ export default function KegiatanDetailPage() {
                   Cloud Document
                 </h2>
                 <p className="panel-subtitle">
-                  Metadata dan tautan eksternal (Proposal, Surat, Notulen, LPJ). Unggah berkas biner tidak aktif pada MVP.
+                  {isProduction
+                    ? "Modul tautan dokumen eksternal belum tersedia pada tahap ini."
+                    : "Metadata dan tautan eksternal (Proposal, Surat, Notulen, LPJ). Unggah berkas biner tidak aktif pada MVP."}
                 </p>
               </div>
-              {!isArchived ? (
+              {!isProduction && !isArchived ? (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -646,9 +863,15 @@ export default function KegiatanDetailPage() {
 
             {activity.documents.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">Belum ada tautan dokumen</h3>
+                <h3 className="empty-title">
+                  {isProduction
+                    ? "Modul Cloud Document belum tersedia"
+                    : "Belum ada tautan dokumen"}
+                </h3>
                 <p className="empty-desc">
-                  Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia.
+                  {isProduction
+                    ? "Pengelolaan tautan dokumen eksternal (Proposal, Surat, Notulen, LPJ) akan diaktifkan pada milestone berikutnya."
+                    : "Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia."}
                 </p>
               </div>
             ) : (
@@ -690,14 +913,23 @@ export default function KegiatanDetailPage() {
                   Divisi Kepanitiaan
                 </h2>
                 <p className="panel-subtitle">
-                  Klik divisi untuk menyaring daftar tugas di samping.
+                  {isProduction
+                    ? "Modul struktur divisi kepanitiaan belum tersedia pada tahap ini."
+                    : "Klik divisi untuk menyaring daftar tugas di samping."}
                 </p>
               </div>
             </div>
 
             {activity.divisions.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">Belum ada divisi</h3>
+                <h3 className="empty-title">
+                  {isProduction ? "Divisi kepanitiaan belum aktif" : "Belum ada divisi"}
+                </h3>
+                {isProduction ? (
+                  <p className="empty-desc">
+                    Konfigurasi divisi kustom akan tersedia pada milestone Struktur Kepanitiaan &amp; Divisi.
+                  </p>
+                ) : null}
               </div>
             ) : (
               <div>
@@ -763,22 +995,35 @@ export default function KegiatanDetailPage() {
             <div className="panel-header">
               <div>
                 <h2 id="members-heading" className="panel-title">
-                  Susunan Kepanitiaan{" "}
-                  <span className="tabular-nums" style={{ color: "var(--ink-muted)", fontWeight: 500 }}>
-                    ({committeeMembers.length})
-                  </span>
+                  Susunan Kepanitiaan
+                  {!isProduction ? (
+                    <>
+                      {" "}
+                      <span className="tabular-nums" style={{ color: "var(--ink-muted)", fontWeight: 500 }}>
+                        ({committeeMembers.length})
+                      </span>
+                    </>
+                  ) : null}
                 </h2>
                 <p className="panel-subtitle">
-                  Panitia eksternal hanya memiliki akses pada kegiatan yang diundang.
+                  {isProduction
+                    ? "Modul penugasan anggota per kegiatan belum tersedia pada tahap ini."
+                    : "Panitia eksternal hanya memiliki akses pada kegiatan yang diundang."}
                 </p>
               </div>
             </div>
 
             {committeeMembers.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">Belum ada anggota tertaut</h3>
+                <h3 className="empty-title">
+                  {isProduction
+                    ? "Penugasan kepanitiaan belum aktif"
+                    : "Belum ada anggota tertaut"}
+                </h3>
                 <p className="empty-desc">
-                  Kegiatan baru ini belum memiliki anggota kepanitiaan contoh yang ditugaskan.
+                  {isProduction
+                    ? "Undangan koordinator, anggota internal, dan panitia eksternal per kegiatan akan tersedia pada milestone berikutnya."
+                    : "Kegiatan baru ini belum memiliki anggota kepanitiaan contoh yang ditugaskan."}
                 </p>
               </div>
             ) : (
@@ -829,16 +1074,37 @@ export default function KegiatanDetailPage() {
       </div>
 
       <ActivityFormModal
-        isOpen={editOpen}
+        isOpen={editOpen && canEdit}
         mode="edit"
+        runtimeMode={runtimeMode}
         initialActivity={activity}
         defaultPeriod={data.organization.activePeriod}
         defaultStartDate={activity.startDate}
         defaultEndDate={activity.endDate}
         onClose={() => setEditOpen(false)}
         onCreate={createActivity}
-        onUpdate={updateActivity}
+        onUpdate={async (id, input) => {
+          const res = await updateActivity(id, input);
+          if (res.ok && isProduction) {
+            await loadProductionDetail();
+          }
+          return res;
+        }}
       />
+
+      {isProduction ? (
+        <ArchiveActivityDialog
+          activity={archiveOpen && canArchive ? activity : null}
+          onCancel={() => setArchiveOpen(false)}
+          onConfirm={async (id) => {
+            const res = await archiveActivity(id);
+            if (res.ok) {
+              await loadProductionDetail();
+            }
+            return res;
+          }}
+        />
+      ) : null}
     </AppShell>
   );
 }
