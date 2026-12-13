@@ -38,4 +38,30 @@ describe("Public Landing Page Integrity & Product Truth", () => {
     expect(viewSource).not.toMatch(/Rp39\.000|Rp79\.000/i);
     expect(viewSource).not.toMatch(/Smart AI-Assistant/i);
   });
+
+  it("ships static feature demo video, poster asset, and reduced-motion-safe scroll reveal", () => {
+    expect(
+      fs.existsSync(
+        path.resolve(process.cwd(), "public/demo/organisasiku-feature-demo.mp4")
+      )
+    ).toBe(true);
+    expect(
+      fs.existsSync(
+        path.resolve(process.cwd(), "public/demo/organisasiku-demo-poster.png")
+      )
+    ).toBe(true);
+
+    const viewSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/views/landing-view.tsx"),
+      "utf8"
+    );
+    const cssSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/views/landing.css"),
+      "utf8"
+    );
+
+    expect(viewSource).toContain("/demo/organisasiku-feature-demo.mp4");
+    expect(viewSource).toContain("/demo/organisasiku-demo-poster.png");
+    expect(cssSource).toContain("prefers-reduced-motion: reduce");
+  });
 });

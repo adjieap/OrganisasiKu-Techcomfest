@@ -244,6 +244,75 @@
   opacity: 0.78;
 }
 
+.lp-btn-sand svg,
+.lp-btn-outline svg,
+.lp-btn-text svg {
+  transition: transform 180ms var(--ease-out);
+}
+
+.lp-btn-sand:hover svg,
+.lp-btn-outline:hover svg,
+.lp-btn-text:hover svg {
+  transform: translateX(3px);
+}
+
+/* ---------- Progressive Scroll Reveal & Editorial Motion ---------- */
+
+.lp-root.lp-motion-ready [data-reveal] {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 560ms var(--ease-out), transform 620ms var(--ease-out);
+}
+
+.lp-root.lp-motion-ready [data-reveal="visible"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.lp-root.lp-motion-ready [data-reveal][data-stagger="1"] {
+  transition-delay: 70ms;
+}
+
+.lp-root.lp-motion-ready [data-reveal][data-stagger="2"] {
+  transition-delay: 140ms;
+}
+
+.lp-root.lp-motion-ready [data-reveal][data-stagger="3"] {
+  transition-delay: 210ms;
+}
+
+@keyframes lpSealFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes lpPanelFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lpFaqReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* ---------- Hero Section (First Viewport) ---------- */
 
 .lp-hero {
@@ -286,6 +355,12 @@
   margin: 0 4px 6px -6px;
   border: 1.5px solid #e2b54d;
   line-height: 1.02;
+  transition: border-color 220ms var(--ease-out), background-color 220ms var(--ease-out);
+}
+
+.lp-draft-frame:hover {
+  border-color: var(--lp-forest);
+  background-color: rgba(244, 205, 115, 0.14);
 }
 
 .lp-draft-handle {
@@ -294,6 +369,11 @@
   height: 7px;
   background-color: var(--lp-forest);
   border: 1px solid var(--lp-ivory);
+  transition: transform 200ms var(--ease-out);
+}
+
+.lp-draft-frame:hover .lp-draft-handle {
+  transform: scale(1.25);
 }
 
 .lp-draft-handle.tl {
@@ -359,6 +439,8 @@
   inset: -6px -14px -18px -6px;
   pointer-events: none;
   z-index: 0;
+  transform: translate3d(calc(var(--mx, 0px) * -0.65), calc(var(--my, 0px) * -0.65), 0);
+  transition: transform 320ms var(--ease-out);
 }
 
 .lp-hero-blob {
@@ -371,6 +453,8 @@
   border-radius: 56% 44% 38% 62% / 44% 32% 68% 56%;
   z-index: 1;
   box-shadow: 0 24px 48px -20px rgba(21, 48, 27, 0.35);
+  transform: translate3d(var(--mx, 0px), var(--my, 0px), 0);
+  transition: transform 280ms var(--ease-out);
 }
 
 .lp-speech-callout {
@@ -424,6 +508,10 @@
   justify-content: center;
   text-align: center;
   pointer-events: none;
+}
+
+.lp-seal-badge.ambient-float {
+  animation: lpSealFloat 6.8s ease-in-out infinite;
 }
 
 .lp-seal-svg {
@@ -703,6 +791,207 @@
   border: 1px solid rgba(33, 69, 40, 0.18);
 }
 
+/* ---------- Interactive Feature Demo Video Showcase ---------- */
+
+.lp-video-section {
+  padding: 24px 0 56px;
+}
+
+.lp-video-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-bottom: 26px;
+}
+
+.lp-video-stage {
+  background-color: var(--lp-forest-deep);
+  border: 1.5px solid rgba(33, 69, 40, 0.32);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 28px 56px -22px rgba(16, 40, 24, 0.36);
+  transition: box-shadow 240ms var(--ease-out);
+}
+
+.lp-video-stage:hover {
+  box-shadow: 0 34px 66px -22px rgba(16, 40, 24, 0.44);
+}
+
+.lp-video-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--lp-line-on-forest);
+  background-color: #112716;
+  color: var(--lp-ink-on-forest);
+}
+
+.lp-video-chrome-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lp-video-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lp-video-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background-color: rgba(250, 248, 239, 0.24);
+}
+
+.lp-video-dots span:first-child {
+  background-color: var(--lp-sand);
+}
+
+.lp-video-chrome-title {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--lp-ink-on-forest);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lp-video-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background-color: #0d1f12;
+}
+
+.lp-video-el {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.lp-video-play-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border: none;
+  background: radial-gradient(
+    circle at center,
+    rgba(17, 39, 22, 0.46) 0%,
+    rgba(17, 39, 22, 0.22) 100%
+  );
+  cursor: pointer;
+  transition: background-color 200ms var(--ease-out);
+}
+
+.lp-video-play-overlay:hover {
+  background: radial-gradient(
+    circle at center,
+    rgba(17, 39, 22, 0.56) 0%,
+    rgba(17, 39, 22, 0.28) 100%
+  );
+}
+
+.lp-video-play-circle {
+  width: 78px;
+  height: 78px;
+  border-radius: 999px;
+  background-color: var(--lp-sand);
+  color: var(--lp-forest-deep);
+  border: 2px solid var(--lp-forest-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 18px 36px -10px rgba(10, 25, 14, 0.55);
+  transition: transform 220ms var(--ease-out), background-color 180ms var(--ease-out);
+}
+
+.lp-video-play-overlay:hover .lp-video-play-circle {
+  transform: scale(1.07);
+  background-color: var(--lp-sand-hover);
+}
+
+.lp-video-play-label {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: rgba(17, 39, 22, 0.88);
+  color: var(--lp-ink-on-forest);
+  font-size: 0.78rem;
+  font-weight: 650;
+  border: 1px solid rgba(250, 248, 239, 0.2);
+}
+
+.lp-video-chapters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px;
+  background-color: var(--lp-forest);
+  border-top: 1px solid var(--lp-line-on-forest);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(250, 248, 239, 0.25) transparent;
+}
+
+.lp-video-chapter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(250, 248, 239, 0.2);
+  background-color: rgba(250, 248, 239, 0.06);
+  color: var(--lp-ink-on-forest);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+}
+
+.lp-video-chapter-btn:hover {
+  background-color: rgba(244, 205, 115, 0.16);
+  border-color: rgba(244, 205, 115, 0.55);
+}
+
+.lp-video-chapter-btn.active {
+  background-color: var(--lp-sand);
+  border-color: var(--lp-sand);
+  color: var(--lp-forest-deep);
+}
+
+.lp-video-chapter-time {
+  font-size: 0.7rem;
+  opacity: 0.82;
+}
+
+.lp-video-foot {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--lp-ink-soft);
+}
+
 /* ---------- Staggered Deep-Forest Featured Showcase ---------- */
 
 .lp-featured-section {
@@ -822,6 +1111,12 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition: transform 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+
+.lp-forest-band:hover .lp-band-inner-card {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 34px -18px rgba(10, 26, 14, 0.45);
 }
 
 .lp-division-row {
@@ -848,6 +1143,12 @@
   border-radius: 7px;
   border: 1px solid var(--lp-line);
   background-color: #ffffff;
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.lp-doc-item-card:hover {
+  border-color: var(--lp-forest);
+  background-color: #f8faf6;
 }
 
 .lp-doc-item-title {
@@ -966,6 +1267,7 @@
   gap: 28px;
   align-items: center;
   box-shadow: 0 12px 30px -18px rgba(21, 48, 27, 0.18);
+  animation: lpPanelFadeIn 240ms var(--ease-out) both;
 }
 
 .lp-module-title {
@@ -1021,6 +1323,12 @@
   background-color: #ffffff;
   border: 1px solid var(--lp-line);
   font-size: 0.8125rem;
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.lp-module-stat-row:hover {
+  border-color: var(--lp-forest);
+  background-color: #f8faf6;
 }
 
 /* ---------- Split Forest Collage Band ---------- */
@@ -1056,6 +1364,24 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 132px;
+  transition: box-shadow 220ms var(--ease-out), border-color 220ms var(--ease-out);
+}
+
+.lp-mosaic-tile-inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  height: 100%;
+  transition: transform 220ms var(--ease-out);
+}
+
+.lp-mosaic-tile:hover {
+  box-shadow: 0 16px 32px -16px rgba(10, 26, 14, 0.42);
+}
+
+.lp-mosaic-tile:hover .lp-mosaic-tile-inner {
+  transform: translateY(-2px);
 }
 
 .lp-mosaic-tile.tinted {
@@ -1158,6 +1484,7 @@
   flex-direction: column;
   gap: 12px;
   box-shadow: 0 12px 26px -18px rgba(21, 48, 27, 0.16);
+  animation: lpPanelFadeIn 240ms var(--ease-out) both;
 }
 
 .lp-role-header {
@@ -1268,6 +1595,7 @@
   line-height: 1.64;
   color: var(--lp-ink-soft);
   max-width: 66ch;
+  animation: lpFaqReveal 220ms var(--ease-out) both;
 }
 
 /* ---------- Footer & Closing Launch Band ---------- */
@@ -1492,14 +1820,36 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lp-preview-card {
+  .lp-preview-card,
+  .lp-seal-badge.ambient-float,
+  .lp-module-spotlight,
+  .lp-role-card,
+  .lp-faq-answer {
     animation: none;
   }
 
+  .lp-root.lp-motion-ready [data-reveal] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .lp-hero-blob,
+  .lp-hero-contour {
+    transform: none;
+    transition: none;
+  }
+
   .lp-btn-sand,
+  .lp-btn-sand svg,
+  .lp-btn-outline svg,
+  .lp-btn-text svg,
   .lp-health-fill,
   .lp-cat-btn,
-  .lp-role-tab {
+  .lp-role-tab,
+  .lp-mosaic-tile-inner,
+  .lp-band-inner-card,
+  .lp-video-play-circle {
     transition: none;
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   ArrowRightIcon,
   BrandMarkIcon,
@@ -286,6 +286,22 @@ const LANDING_FAQS: readonly FaqItem[] = [
   },
 ];
 
+interface VideoChapter {
+  readonly id: string;
+  readonly timeLabel: string;
+  readonly seconds: number;
+  readonly label: string;
+}
+
+const DEMO_VIDEO_CHAPTERS: readonly VideoChapter[] = [
+  { id: "ch-login", timeLabel: "0:04", seconds: 4, label: "Masuk & Sesi Aman" },
+  { id: "ch-dash", timeLabel: "0:12", seconds: 12, label: "Dashboard & Workspace" },
+  { id: "ch-keg", timeLabel: "0:21", seconds: 21, label: "Program & Kegiatan" },
+  { id: "ch-health", timeLabel: "0:29", seconds: 29, label: "Divisi & Event Health" },
+  { id: "ch-member", timeLabel: "0:40", seconds: 40, label: "Anggota & Undangan" },
+  { id: "ch-doc", timeLabel: "0:49", seconds: 49, label: "Cloud Document" },
+];
+
 function SunburstSeal({
   strong,
   sub,
@@ -335,6 +351,127 @@ export default function LandingView({
   const [openFaqId, setOpenFaqId] = useState<string | null>(
     LANDING_FAQS[0]!.id
   );
+  const [motionReady, setMotionReady] = useState(false);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [activeChapterId, setActiveChapterId] = useState<string>(
+    DEMO_VIDEO_CHAPTERS[1]!.id
+  );
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const heroStageRef = useRef<HTMLDivElement | null>(null);
+  const heroRafRef = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Progressive scroll-triggered reveal with safe default visibility & reduced-motion support
+  useEffect(() => {
+    const rootEl = rootRef.current;
+    if (!rootEl || typeof window === "undefined") return;
+
+    const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
+    if (reducedMotion || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+
+    const targets = Array.from(
+      rootEl.querySelectorAll<HTMLElement>("[data-reveal]")
+    );
+    const vh = window.innerHeight;
+    for (const el of targets) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < vh * 0.94) {
+        el.dataset.reveal = "visible";
+      }
+    }
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMotionReady(true);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            (entry.target as HTMLElement).dataset.reveal = "visible";
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -36px 0px" }
+    );
+
+    for (const el of targets) {
+      if (el.dataset.reveal !== "visible") {
+        observer.observe(el);
+      }
+    }
+
+    return () => {
+      observer.disconnect();
+      if (heroRafRef.current !== null) {
+        window.cancelAnimationFrame(heroRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleHeroMouseMove = (event: MouseEvent<HTMLDivElement>) => {
+    const stage = heroStageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const normX = ((event.clientX - rect.left) / Math.max(rect.width, 1) - 0.5) * 2;
+    const normY = ((event.clientY - rect.top) / Math.max(rect.height, 1) - 0.5) * 2;
+    const mx = Math.max(-7, Math.min(7, normX * 7));
+    const my = Math.max(-7, Math.min(7, normY * 7));
+
+    if (heroRafRef.current !== null) {
+      window.cancelAnimationFrame(heroRafRef.current);
+    }
+    heroRafRef.current = window.requestAnimationFrame(() => {
+      stage.style.setProperty("--mx", `${mx.toFixed(1)}px`);
+      stage.style.setProperty("--my", `${my.toFixed(1)}px`);
+    });
+  };
+
+  const handleHeroMouseLeave = () => {
+    const stage = heroStageRef.current;
+    if (!stage) return;
+    if (heroRafRef.current !== null) {
+      window.cancelAnimationFrame(heroRafRef.current);
+    }
+    stage.style.setProperty("--mx", "0px");
+    stage.style.setProperty("--my", "0px");
+  };
+
+  const handlePlayDemoVideo = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    void video.play().catch(() => undefined);
+  };
+
+  const handleSeekChapter = (chapter: VideoChapter) => {
+    const video = videoRef.current;
+    setActiveChapterId(chapter.id);
+    if (!video) return;
+    video.currentTime = chapter.seconds;
+    void video.play().catch(() => undefined);
+  };
+
+  const handleVideoTimeUpdate = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const t = video.currentTime;
+    let current = DEMO_VIDEO_CHAPTERS[0]!;
+    for (const ch of DEMO_VIDEO_CHAPTERS) {
+      if (t >= ch.seconds) {
+        current = ch;
+      }
+    }
+    setActiveChapterId((prev) => (prev === current.id ? prev : current.id));
+  };
+
+  const activeChapter =
+    DEMO_VIDEO_CHAPTERS.find((c) => c.id === activeChapterId) ??
+    DEMO_VIDEO_CHAPTERS[0]!;
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -390,13 +527,19 @@ export default function LandingView({
   };
 
   return (
-    <div className="lp-root">
+    <div
+      ref={rootRef}
+      className={`lp-root ${motionReady ? "lp-motion-ready" : ""}`}
+    >
       {/* ---------- Editorial Top Header ---------- */}
       <header className="lp-header">
         <div className="lp-container lp-header-inner">
           <nav className="lp-nav-links" aria-label="Navigasi landing page">
+            <a href="#demo-video" className="lp-nav-link">
+              Video Demo
+            </a>
             <a href="#fitur" className="lp-nav-link">
-              Fitur Utama
+              Fitur
             </a>
             <a href="#modul" className="lp-nav-link">
               Modul
@@ -404,9 +547,6 @@ export default function LandingView({
             <a href="#peran" className="lp-nav-link">
               Peran
             </a>
-            <Link href="/demo" className="lp-nav-link">
-              Mode Demo
-            </Link>
           </nav>
 
           <Link
@@ -462,6 +602,13 @@ export default function LandingView({
 
         {mobileMenuOpen ? (
           <nav className="lp-mobile-drawer" aria-label="Menu navigasi seluler">
+            <a
+              href="#demo-video"
+              className="lp-nav-link"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              Video Tur Fitur
+            </a>
             <a
               href="#fitur"
               className="lp-nav-link"
@@ -583,7 +730,12 @@ export default function LandingView({
             </div>
 
             {/* Right Organic Forest Stage with Live Interactive Workspace Preview */}
-            <div className="lp-hero-stage">
+            <div
+              ref={heroStageRef}
+              className="lp-hero-stage"
+              onMouseMove={handleHeroMouseMove}
+              onMouseLeave={handleHeroMouseLeave}
+            >
               <svg
                 className="lp-hero-contour"
                 viewBox="0 0 600 480"
@@ -609,7 +761,12 @@ export default function LandingView({
                 </span>
               </div>
 
-              <SunburstSeal strong="Gratis" sub="Tanpa Login" variant="sand" />
+              <SunburstSeal
+                strong="Gratis"
+                sub="Tanpa Login"
+                variant="sand"
+                className="ambient-float"
+              />
 
               <div
                 className="lp-preview-card"
@@ -750,6 +907,124 @@ export default function LandingView({
           </div>
         </section>
 
+        {/* ---------- Section 1b: Interactive Feature Demo Video Showcase ---------- */}
+        <section
+          id="demo-video"
+          className="lp-video-section"
+          aria-labelledby="lp-video-heading"
+        >
+          <div className="lp-container">
+            <div className="lp-video-head" data-reveal="">
+              <h2
+                id="lp-video-heading"
+                className="lp-section-heading"
+                style={{ marginBottom: 0 }}
+              >
+                Lihat Tur Fitur OrganisasiKu dalam 90 Detik
+              </h2>
+              <p className="lp-modules-intro">
+                Simak alur lengkap dari login, perpindahan multi-workspace,
+                pemantauan Event Health, undangan anggota, hingga Cloud Document
+                &amp; template administrasi.
+              </p>
+            </div>
+
+            <div className="lp-video-stage" data-reveal="">
+              <div className="lp-video-chrome">
+                <div className="lp-video-chrome-left">
+                  <span className="lp-video-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="lp-video-chrome-title">
+                    OrganisasiKu · Demo Alur Fitur Lengkap (01:34)
+                  </span>
+                </div>
+                <span className="lp-preview-pill tabular-nums">
+                  {activeChapter.timeLabel} · {activeChapter.label}
+                </span>
+              </div>
+
+              <div className="lp-video-viewport">
+                <video
+                  ref={videoRef}
+                  className="lp-video-el"
+                  src="/demo/organisasiku-feature-demo.mp4"
+                  poster="/demo/organisasiku-demo-poster.png"
+                  controls
+                  playsInline
+                  preload="metadata"
+                  aria-label="Video demonstrasi fitur lengkap aplikasi OrganisasiKu"
+                  onPlay={() => setIsVideoPlaying(true)}
+                  onPause={() => setIsVideoPlaying(false)}
+                  onEnded={() => setIsVideoPlaying(false)}
+                  onTimeUpdate={handleVideoTimeUpdate}
+                />
+
+                {!isVideoPlaying ? (
+                  <button
+                    type="button"
+                    className="lp-video-play-overlay"
+                    onClick={handlePlayDemoVideo}
+                    aria-label="Putar video demo fitur OrganisasiKu"
+                  >
+                    <span className="lp-video-play-circle" aria-hidden="true">
+                      <svg
+                        width="28"
+                        height="28"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M7.5 5.25L18.75 12L7.5 18.75V5.25Z" />
+                      </svg>
+                    </span>
+                    <span className="lp-video-play-label">
+                      Putar Video Demo Fitur (1 menit 34 detik)
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div
+                className="lp-video-chapters"
+                role="group"
+                aria-label="Lompat ke bagian video demo"
+              >
+                {DEMO_VIDEO_CHAPTERS.map((chapter) => {
+                  const isCurrent = chapter.id === activeChapterId;
+                  return (
+                    <button
+                      key={chapter.id}
+                      type="button"
+                      className={`lp-video-chapter-btn ${
+                        isCurrent ? "active" : ""
+                      }`}
+                      onClick={() => handleSeekChapter(chapter)}
+                    >
+                      <span className="lp-video-chapter-time tabular-nums">
+                        {chapter.timeLabel}
+                      </span>
+                      <span>{chapter.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="lp-video-foot" data-reveal="">
+              <span>
+                Video tur menampilkan seluruh modul MVP aktif beserta cuplikan
+                peta jalan pengembangan lanjutan.
+              </span>
+              <Link href="/demo" className="lp-btn-text">
+                <span>Coba Sendiri di Mode Demo Interaktif</span>
+                <ArrowRightIcon size={14} />
+              </Link>
+            </div>
+          </div>
+        </section>
+
         {/* ---------- Section 2: Staggered Deep-Forest Featured Showcase ---------- */}
         <section
           id="fitur"
@@ -757,13 +1032,17 @@ export default function LandingView({
           aria-labelledby="lp-featured-heading"
         >
           <div className="lp-container">
-            <h2 id="lp-featured-heading" className="lp-section-heading">
+            <h2
+              id="lp-featured-heading"
+              className="lp-section-heading"
+              data-reveal=""
+            >
               Dirancang Khusus untuk Ritme Organisasi Mahasiswa
             </h2>
 
             <div className="lp-featured-stack">
               {/* Forest Band 1 */}
-              <article className="lp-forest-band stagger-left">
+              <article className="lp-forest-band stagger-left" data-reveal="">
                 <div className="lp-band-copy">
                   <h3 className="lp-band-title">
                     Event Health &amp; Task Monitoring Tanpa Tebak-Tebakan
@@ -845,7 +1124,7 @@ export default function LandingView({
               </article>
 
               {/* Forest Band 2 (Staggered Opposite Side) */}
-              <article className="lp-forest-band stagger-right">
+              <article className="lp-forest-band stagger-right" data-reveal="">
                 <div className="lp-band-visual">
                   <SunburstSeal
                     strong="Terisolasi"
@@ -939,7 +1218,7 @@ export default function LandingView({
           aria-labelledby="lp-modules-heading"
         >
           <div className="lp-container">
-            <div className="lp-modules-head">
+            <div className="lp-modules-head" data-reveal="">
               <h2
                 id="lp-modules-heading"
                 className="lp-section-heading"
@@ -953,7 +1232,7 @@ export default function LandingView({
               </p>
             </div>
 
-            <div className="lp-modules-layout">
+            <div className="lp-modules-layout" data-reveal="">
               <div
                 className="lp-category-rail"
                 role="tablist"
@@ -987,7 +1266,11 @@ export default function LandingView({
                 </div>
               </div>
 
-              <div className="lp-module-spotlight" role="tabpanel">
+              <div
+                key={activeModule.id}
+                className="lp-module-spotlight"
+                role="tabpanel"
+              >
                 <div>
                   <h3 className="lp-module-title">{activeModule.title}</h3>
                   <p className="lp-module-desc">{activeModule.description}</p>
@@ -1047,49 +1330,57 @@ export default function LandingView({
         {/* ---------- Section 4: Split Forest Collage Band ---------- */}
         <section className="lp-collage-section" aria-labelledby="lp-collage-heading">
           <div className="lp-container">
-            <div className="lp-collage-box">
+            <div className="lp-collage-box" data-reveal="">
               <div className="lp-mosaic-grid">
-                <div className="lp-mosaic-tile">
-                  <CalendarIcon size={20} style={{ color: "var(--lp-forest)" }} />
-                  <div>
-                    <h3 className="lp-mosaic-tile-title">Mode Organisasi</h3>
-                    <p className="lp-mosaic-tile-desc">
-                      Kelola puluhan program kerja BEM, Himpunan, &amp; UKM dalam
-                      satu ruang kerja berkelanjutan.
-                    </p>
+                <div className="lp-mosaic-tile" data-reveal="">
+                  <div className="lp-mosaic-tile-inner">
+                    <CalendarIcon size={20} style={{ color: "var(--lp-forest)" }} />
+                    <div>
+                      <h3 className="lp-mosaic-tile-title">Mode Organisasi</h3>
+                      <p className="lp-mosaic-tile-desc">
+                        Kelola puluhan program kerja BEM, Himpunan, &amp; UKM dalam
+                        satu ruang kerja berkelanjutan.
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="lp-mosaic-tile tinted">
-                  <UsersIcon size={20} style={{ color: "var(--lp-sand)" }} />
-                  <div>
-                    <h3 className="lp-mosaic-tile-title">Panitia Independen</h3>
-                    <p className="lp-mosaic-tile-desc">
-                      Ruang kerja mandiri untuk acara lintas fakultas tanpa
-                      organisasi induk.
-                    </p>
+                <div className="lp-mosaic-tile tinted" data-reveal="" data-stagger="1">
+                  <div className="lp-mosaic-tile-inner">
+                    <UsersIcon size={20} style={{ color: "var(--lp-sand)" }} />
+                    <div>
+                      <h3 className="lp-mosaic-tile-title">Panitia Independen</h3>
+                      <p className="lp-mosaic-tile-desc">
+                        Ruang kerja mandiri untuk acara lintas fakultas tanpa
+                        organisasi induk.
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="lp-mosaic-tile tinted">
-                  <FileTextIcon size={20} style={{ color: "var(--lp-sand)" }} />
-                  <div>
-                    <h3 className="lp-mosaic-tile-title">8 Template Indonesia</h3>
-                    <p className="lp-mosaic-tile-desc">
-                      Kerangka Proposal, Surat Sarpras, Notulen Pleno, &amp; LPJ
-                      siap salin ke Google Docs.
-                    </p>
+                <div className="lp-mosaic-tile tinted" data-reveal="" data-stagger="2">
+                  <div className="lp-mosaic-tile-inner">
+                    <FileTextIcon size={20} style={{ color: "var(--lp-sand)" }} />
+                    <div>
+                      <h3 className="lp-mosaic-tile-title">8 Template Indonesia</h3>
+                      <p className="lp-mosaic-tile-desc">
+                        Kerangka Proposal, Surat Sarpras, Notulen Pleno, &amp; LPJ
+                        siap salin ke Google Docs.
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="lp-mosaic-tile">
-                  <FolderIcon size={20} style={{ color: "var(--lp-forest)" }} />
-                  <div>
-                    <h3 className="lp-mosaic-tile-title">Arsip Estafet Pengurus</h3>
-                    <p className="lp-mosaic-tile-desc">
-                      Seluruh catatan kegiatan &amp; tautan LPJ tetap utuh dalam
-                      mode baca-saja lintas periode.
-                    </p>
+                <div className="lp-mosaic-tile" data-reveal="" data-stagger="3">
+                  <div className="lp-mosaic-tile-inner">
+                    <FolderIcon size={20} style={{ color: "var(--lp-forest)" }} />
+                    <div>
+                      <h3 className="lp-mosaic-tile-title">Arsip Estafet Pengurus</h3>
+                      <p className="lp-mosaic-tile-desc">
+                        Seluruh catatan kegiatan &amp; tautan LPJ tetap utuh dalam
+                        mode baca-saja lintas periode.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1126,7 +1417,7 @@ export default function LandingView({
           className="lp-roles-section"
           aria-labelledby="lp-roles-heading"
         >
-          <div className="lp-container lp-roles-grid">
+          <div className="lp-container lp-roles-grid" data-reveal="">
             <div className="lp-roles-left">
               <span className="lp-quote-ornament" aria-hidden="true">
                 &ldquo;
@@ -1168,7 +1459,11 @@ export default function LandingView({
                 })}
               </div>
 
-              <article className="lp-role-card" role="tabpanel">
+              <article
+                key={activeRole.id}
+                className="lp-role-card"
+                role="tabpanel"
+              >
                 <div className="lp-role-header">
                   <h3 className="lp-role-name">{activeRole.roleTitle}</h3>
                   <span className="lp-role-scope">{activeRole.scopeLabel}</span>
@@ -1192,7 +1487,7 @@ export default function LandingView({
           className="lp-faq-section"
           aria-labelledby="lp-faq-heading"
         >
-          <div className="lp-container lp-faq-grid">
+          <div className="lp-container lp-faq-grid" data-reveal="">
             <div>
               <h2
                 id="lp-faq-heading"
