@@ -22,11 +22,13 @@ import {
   type WritableEventRepositoryContext,
   type WritableWorkspaceRepositoryContext,
 } from "@/server/repositories/base";
+import { getTodayJakartaIsoDate } from "@/server/repositories/task.repository";
 import type { ActivityListQuery, ActivitySummaryDTO } from "@/types/activity";
 import {
   isEditableActivityStatus,
   isWorkspaceRole,
 } from "@/types/domain";
+import { computeEventHealthSummary } from "@/types/task";
 
 function escapeIlikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -35,7 +37,14 @@ function escapeIlikePattern(raw: string): string {
 function toActivitySummaryDTO(
   row: ActivityRow,
   creatorName: string,
-  canManageActivities: boolean
+  canManageActivities: boolean,
+  aggregates?: {
+    readonly divisionCount?: number;
+    readonly totalNonCancelledTasks?: number;
+    readonly completedTasks?: number;
+    readonly cancelledTasks?: number;
+    readonly overdueTasks?: number;
+  }
 ): ActivitySummaryDTO {
   const isArchived = row.archivedAt !== null || row.status === "archived";
   const writable = canManageActivities && !isArchived;
@@ -56,6 +65,13 @@ function toActivitySummaryDTO(
     archivedByUserId: row.archivedByUserId,
     canEdit: writable,
     canArchive: writable,
+    divisionCount: Number(aggregates?.divisionCount ?? 0),
+    health: computeEventHealthSummary({
+      totalNonCancelledTasks: Number(aggregates?.totalNonCancelledTasks ?? 0),
+      completedTasks: Number(aggregates?.completedTasks ?? 0),
+      cancelledTasks: Number(aggregates?.cancelledTasks ?? 0),
+      overdueTasks: isArchived ? 0 : Number(aggregates?.overdueTasks ?? 0),
+    }),
     createdByUserId: row.createdByUserId,
     creatorName,
     createdAt: row.createdAt.toISOString(),
@@ -96,10 +112,17 @@ export async function listActivitiesByAuthorizedContext(
     }
   }
 
+  const todayIso = getTodayJakartaIsoDate();
+
   const rows = await ctx.db
     .select({
       activity,
       creatorName: user.name,
+      divisionCount: sql<number>`(SELECT count(*)::int FROM "activity_division" d WHERE d."activity_id" = ${activity.id})`,
+      totalNonCancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" <> 'cancelled')`,
+      completedTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'done')`,
+      cancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'cancelled')`,
+      overdueTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" NOT IN ('done', 'cancelled') AND t."due_date" < ${todayIso}::date)`,
     })
     .from(activity)
     .innerJoin(user, eq(activity.createdByUserId, user.id))
@@ -107,7 +130,7 @@ export async function listActivitiesByAuthorizedContext(
     .orderBy(desc(activity.createdAt));
 
   return rows.map((row) =>
-    toActivitySummaryDTO(row.activity, row.creatorName, canManageActivities)
+    toActivitySummaryDTO(row.activity, row.creatorName, canManageActivities, row)
   );
 }
 
@@ -120,10 +143,17 @@ export async function getActivityByAuthorizedContext(
 ): Promise<ActivitySummaryDTO> {
   assertVerifiedRepositoryContext(ctx, "event");
 
+  const todayIso = getTodayJakartaIsoDate();
+
   const rows = await ctx.db
     .select({
       activity,
       creatorName: user.name,
+      divisionCount: sql<number>`(SELECT count(*)::int FROM "activity_division" d WHERE d."activity_id" = ${activity.id})`,
+      totalNonCancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" <> 'cancelled')`,
+      completedTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'done')`,
+      cancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'cancelled')`,
+      overdueTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" NOT IN ('done', 'cancelled') AND t."due_date" < ${todayIso}::date)`,
     })
     .from(activity)
     .innerJoin(user, eq(activity.createdByUserId, user.id))
@@ -140,7 +170,12 @@ export async function getActivityByAuthorizedContext(
     throw new NotFoundError("Kegiatan tidak ditemukan.");
   }
 
-  return toActivitySummaryDTO(row.activity, row.creatorName, canManageActivities);
+  return toActivitySummaryDTO(
+    row.activity,
+    row.creatorName,
+    canManageActivities,
+    row
+  );
 }
 
 /**

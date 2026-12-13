@@ -15,6 +15,7 @@ import {
 import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
 import { workspaceInvitation } from "@/lib/db/invitation-schema";
+import { activityDivision, activityTask } from "@/lib/db/task-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
 import { parseAuthEnv, parseDatabaseEnv, type AuthEnv } from "@/lib/env";
 
@@ -158,6 +159,8 @@ export function loadAndAssertLiveIntegrationEnv(
 export class TestOwnershipTracker {
   public readonly runId: string;
   private sequence = 0;
+  private readonly ownedTaskIds = new Set<string>();
+  private readonly ownedDivisionIds = new Set<string>();
   private readonly ownedInvitationIds = new Set<string>();
   private readonly ownedActivityIds = new Set<string>();
   private readonly ownedMembershipIds = new Set<string>();
@@ -207,6 +210,20 @@ export class TestOwnershipTracker {
     return id;
   }
 
+  public trackTask(taskId: string): string {
+    const id = taskId.trim();
+    if (!id) throw new Error("Cannot track empty task ID.");
+    this.ownedTaskIds.add(id);
+    return id;
+  }
+
+  public trackDivision(divisionId: string): string {
+    const id = divisionId.trim();
+    if (!id) throw new Error("Cannot track empty division ID.");
+    this.ownedDivisionIds.add(id);
+    return id;
+  }
+
   public trackInvitation(invitationId: string): string {
     const id = invitationId.trim();
     if (!id) throw new Error("Cannot track empty invitation ID.");
@@ -222,6 +239,8 @@ export class TestOwnershipTracker {
   }
 
   public getTrackedCounts(): {
+    tasks: number;
+    divisions: number;
     invitations: number;
     activities: number;
     memberships: number;
@@ -229,6 +248,8 @@ export class TestOwnershipTracker {
     users: number;
   } {
     return {
+      tasks: this.ownedTaskIds.size,
+      divisions: this.ownedDivisionIds.size,
       invitations: this.ownedInvitationIds.size,
       activities: this.ownedActivityIds.size,
       memberships: this.ownedMembershipIds.size,
@@ -239,13 +260,49 @@ export class TestOwnershipTracker {
 
   public async cleanup(): Promise<void> {
     const errors: Error[] = [];
+    const taskIds = Array.from(this.ownedTaskIds);
+    const divisionIds = Array.from(this.ownedDivisionIds);
     const invitationIds = Array.from(this.ownedInvitationIds);
     const activityIds = Array.from(this.ownedActivityIds);
     const membershipIds = Array.from(this.ownedMembershipIds);
     const workspaceIds = Array.from(this.ownedWorkspaceIds);
     const userIds = Array.from(this.ownedUserIds);
 
-    // 0. Delete explicitly tracked invitations FIRST (`invited_by_user_id` uses ON DELETE RESTRICT).
+    // 0a. Delete tracked tasks FIRST (`created_by_user_id` uses ON DELETE RESTRICT).
+    if (taskIds.length > 0) {
+      try {
+        await this.db
+          .delete(activityTask)
+          .where(inArray(activityTask.id, taskIds));
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup failed deleting tracked activity_task rows (${taskIds.join(", ")}): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
+    // 0b. Delete tracked divisions BEFORE activities and users (`created_by_user_id` uses ON DELETE RESTRICT).
+    if (divisionIds.length > 0) {
+      try {
+        await this.db
+          .delete(activityDivision)
+          .where(inArray(activityDivision.id, divisionIds));
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup failed deleting tracked activity_division rows (${divisionIds.join(", ")}): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
+    // 0c. Delete explicitly tracked invitations BEFORE workspaces and users (`invited_by_user_id` uses ON DELETE RESTRICT).
     if (invitationIds.length > 0) {
       try {
         await this.db
@@ -328,8 +385,68 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 5. Verify absence across all five tables; remove ONLY verified-absent IDs
+    // 5. Verify absence across all seven tables; remove ONLY verified-absent IDs
     //    so any remaining or unverified IDs stay tracked for retry in dispose().
+    if (taskIds.length > 0) {
+      try {
+        const remaining = await this.db
+          .select({ id: activityTask.id })
+          .from(activityTask)
+          .where(inArray(activityTask.id, taskIds));
+        const surviving = new Set(remaining.map((r) => r.id));
+        for (const id of taskIds) {
+          if (!surviving.has(id)) {
+            this.ownedTaskIds.delete(id);
+          }
+        }
+        if (surviving.size > 0) {
+          errors.push(
+            new Error(
+              `Cleanup verification failed: ${surviving.size} tracked activity_task row(s) still exist (${Array.from(surviving).join(", ")}).`
+            )
+          );
+        }
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup verification query failed for activity_task: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
+    if (divisionIds.length > 0) {
+      try {
+        const remaining = await this.db
+          .select({ id: activityDivision.id })
+          .from(activityDivision)
+          .where(inArray(activityDivision.id, divisionIds));
+        const surviving = new Set(remaining.map((r) => r.id));
+        for (const id of divisionIds) {
+          if (!surviving.has(id)) {
+            this.ownedDivisionIds.delete(id);
+          }
+        }
+        if (surviving.size > 0) {
+          errors.push(
+            new Error(
+              `Cleanup verification failed: ${surviving.size} tracked activity_division row(s) still exist (${Array.from(surviving).join(", ")}).`
+            )
+          );
+        }
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup verification query failed for activity_division: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
     if (invitationIds.length > 0) {
       try {
         const remaining = await this.db

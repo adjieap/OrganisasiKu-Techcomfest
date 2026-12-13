@@ -20,6 +20,7 @@ import {
   LockIcon,
   PlusIcon,
   RefreshIcon,
+  TrashIcon,
 } from "@/components/icons";
 import {
   ActivityStatusBadge,
@@ -30,6 +31,15 @@ import {
   apiGetWorkspaceActivity,
   createStaleRequestGuard,
 } from "@/lib/api/activities";
+import {
+  apiCreateActivityDivision,
+  apiCreateActivityTask,
+  apiDeleteActivityDivision,
+  apiListActivityDivisions,
+  apiListActivityTasks,
+  apiUpdateActivityTask,
+  toEventHealthSummary,
+} from "@/lib/api/tasks";
 import { ClientApiError } from "@/lib/auth/client";
 import {
   addDaysToIso,
@@ -47,6 +57,7 @@ import {
   type DemoTaskStatus,
 } from "@/lib/demo";
 import type { ActivitySummaryDTO } from "@/types/activity";
+import type { ActivityDivisionDTO, ActivityTaskDTO } from "@/types/task";
 
 export default function KegiatanDetailPage() {
   const params = useParams<{ id: string }>();
@@ -58,6 +69,7 @@ export default function KegiatanDetailPage() {
     activeWorkspace,
     data,
     getProductionActivityMeta,
+    reloadActivities,
     referenceDate,
     createActivity,
     updateActivity,
@@ -72,6 +84,8 @@ export default function KegiatanDetailPage() {
 
   // Dedicated detail fetch in production_auth so direct loads and concurrent archive states stay authoritative
   const [prodDetail, setProdDetail] = useState<ActivitySummaryDTO | null>(null);
+  const [prodDivisions, setProdDivisions] = useState<ActivityDivisionDTO[]>([]);
+  const [prodTasks, setProdTasks] = useState<ActivityTaskDTO[]>([]);
   const [prodDetailScopeKey, setProdDetailScopeKey] = useState<string | null>(
     null
   );
@@ -98,13 +112,21 @@ export default function KegiatanDetailPage() {
     setDetailNotFound(false);
 
     try {
-      const fetched = await apiGetWorkspaceActivity(
-        activeWorkspace.id,
-        activityId,
-        { signal: controller.signal }
-      );
+      const [fetched, fetchedDivisions, fetchedTasks] = await Promise.all([
+        apiGetWorkspaceActivity(activeWorkspace.id, activityId, {
+          signal: controller.signal,
+        }),
+        apiListActivityDivisions(activeWorkspace.id, activityId, {
+          signal: controller.signal,
+        }),
+        apiListActivityTasks(activeWorkspace.id, activityId, {
+          signal: controller.signal,
+        }),
+      ]);
       if (!detailGuardRef.current.isCurrent(seq, key)) return;
       setProdDetail(fetched);
+      setProdDivisions(fetchedDivisions);
+      setProdTasks(fetchedTasks);
       setProdDetailScopeKey(key);
       setDetailLoading(false);
     } catch (error) {
@@ -112,12 +134,16 @@ export default function KegiatanDetailPage() {
       if (!detailGuardRef.current.isCurrent(seq, key)) return;
       if (error instanceof ClientApiError && error.status === 404) {
         setProdDetail(null);
+        setProdDivisions([]);
+        setProdTasks([]);
         setProdDetailScopeKey(key);
         setDetailNotFound(true);
         setDetailLoading(false);
         return;
       }
       setProdDetail(null);
+      setProdDivisions([]);
+      setProdTasks([]);
       setProdDetailScopeKey(key);
       setDetailError(
         error instanceof ClientApiError
@@ -135,6 +161,8 @@ export default function KegiatanDetailPage() {
       detailGuardRef.current.invalidate();
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setProdDetail(null);
+      setProdDivisions([]);
+      setProdTasks([]);
       setProdDetailScopeKey(null);
       setDetailLoading(false);
       return;
@@ -153,17 +181,62 @@ export default function KegiatanDetailPage() {
     return getProductionActivityMeta(activityId);
   }, [isProduction, prodDetail, prodDetailScopeKey, scopeKey, getProductionActivityMeta, activityId]);
 
+  const scopedProdDivisions = useMemo(
+    () => (isProduction && prodDetailScopeKey === scopeKey ? prodDivisions : []),
+    [isProduction, prodDetailScopeKey, scopeKey, prodDivisions]
+  );
+
+  const scopedProdTasks = useMemo(
+    () => (isProduction && prodDetailScopeKey === scopeKey ? prodTasks : []),
+    [isProduction, prodDetailScopeKey, scopeKey, prodTasks]
+  );
+
   const activity = useMemo(() => {
     if (isProduction) {
-      return syncedProdMeta ? toProjectedDemoActivity(syncedProdMeta) : null;
+      if (!syncedProdMeta) return null;
+      const base = toProjectedDemoActivity(syncedProdMeta);
+      return {
+        ...base,
+        divisions: scopedProdDivisions.map((div) => ({
+          id: div.id,
+          name: div.name,
+          coordinatorMemberId: null,
+          memberIds: [],
+        })),
+        tasks: scopedProdTasks.map((task) => ({
+          id: task.id,
+          divisionId: task.divisionId,
+          title: task.title,
+          assigneeName: task.assigneeName,
+          dueDate: task.dueDate,
+          status: task.status,
+        })),
+      };
     }
     return data.activities.find((item) => item.id === activityId) ?? null;
-  }, [isProduction, syncedProdMeta, data.activities, activityId]);
+  }, [
+    isProduction,
+    syncedProdMeta,
+    scopedProdDivisions,
+    scopedProdTasks,
+    data.activities,
+    activityId,
+  ]);
 
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
+
+  // Inline add division state (production_auth)
+  const [showAddDivision, setShowAddDivision] = useState(false);
+  const [divisionName, setDivisionName] = useState("");
+  const [divisionCoordinator, setDivisionCoordinator] = useState("");
+  const [divisionSubmitting, setDivisionSubmitting] = useState(false);
+  const [divisionError, setDivisionError] = useState<string | null>(null);
+  const [deletingDivisionId, setDeletingDivisionId] = useState<string | null>(
+    null
+  );
 
   // Inline add task state
   const [showAddTask, setShowAddTask] = useState(false);
@@ -171,7 +244,10 @@ export default function KegiatanDetailPage() {
   const [taskDivisionId, setTaskDivisionId] = useState("");
   const [taskAssignee, setTaskAssignee] = useState("");
   const [taskDueDate, setTaskDueDate] = useState(() => addDaysToIso(referenceDate, 5));
+  const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
+  const [taskActionError, setTaskActionError] = useState<string | null>(null);
 
   // Inline add document link state
   const [showAddDoc, setShowAddDoc] = useState(false);
@@ -258,8 +334,14 @@ export default function KegiatanDetailPage() {
   const archivedAtDate = syncedProdMeta?.archivedAt
     ? syncedProdMeta.archivedAt.slice(0, 10)
     : null;
-  const health = calculateActivityHealth(activity, referenceDate);
+  const health =
+    isProduction && prodDetailScopeKey !== scopeKey && syncedProdMeta?.health
+      ? toEventHealthSummary(syncedProdMeta.health, isArchived)
+      : calculateActivityHealth(activity, referenceDate);
   const divisionMap = new Map(activity.divisions.map((div) => [div.id, div.name]));
+  const prodDivisionById = new Map(
+    scopedProdDivisions.map((div) => [div.id, div])
+  );
 
   const filteredTasks =
     selectedDivisionId === "all"
@@ -286,15 +368,81 @@ export default function KegiatanDetailPage() {
       ? taskDivisionId
       : (activity.divisions[0]?.id ?? "");
 
-  const handleAddTask = (event: FormEvent) => {
+  const handleAddDivision = async (event: FormEvent) => {
     event.preventDefault();
-    if (isArchived) return;
+    if (!isProduction || !activeWorkspace || isArchived || !canEdit || divisionSubmitting) {
+      return;
+    }
+    const trimmedName = divisionName.trim();
+    if (trimmedName.length < 2) {
+      setDivisionError("Nama divisi minimal 2 karakter.");
+      return;
+    }
+
+    setDivisionSubmitting(true);
+    setDivisionError(null);
+    try {
+      const created = await apiCreateActivityDivision(
+        activeWorkspace.id,
+        activity.id,
+        {
+          name: trimmedName,
+          description: "",
+          coordinatorName: divisionCoordinator.trim() || null,
+        }
+      );
+      setDivisionName("");
+      setDivisionCoordinator("");
+      setShowAddDivision(false);
+      setTaskDivisionId(created.id);
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setDivisionError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menambahkan divisi baru."
+      );
+    } finally {
+      setDivisionSubmitting(false);
+    }
+  };
+
+  const handleDeleteDivision = async (divisionId: string) => {
+    if (!isProduction || !activeWorkspace || isArchived || !canEdit || deletingDivisionId) {
+      return;
+    }
+    setDeletingDivisionId(divisionId);
+    setDivisionError(null);
+    try {
+      await apiDeleteActivityDivision(
+        activeWorkspace.id,
+        activity.id,
+        divisionId
+      );
+      if (selectedDivisionId === divisionId) {
+        setSelectedDivisionId("all");
+      }
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setDivisionError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menghapus divisi."
+      );
+    } finally {
+      setDeletingDivisionId(null);
+    }
+  };
+
+  const handleAddTask = async (event: FormEvent) => {
+    event.preventDefault();
+    if (isArchived || !canEdit || taskSubmitting) return;
     if (taskTitle.trim().length < 3) {
       setTaskError("Judul tugas minimal 3 karakter.");
       return;
     }
     if (!effectiveDivisionId) {
-      setTaskError("Pilih divisi terlebih dahulu.");
+      setTaskError("Tambahkan dan pilih divisi terlebih dahulu.");
       return;
     }
     if (taskAssignee.trim().length < 2) {
@@ -305,17 +453,78 @@ export default function KegiatanDetailPage() {
       setTaskError("Tenggat tugas wajib diisi.");
       return;
     }
-    addTask(activity.id, {
-      divisionId: effectiveDivisionId,
-      title: taskTitle,
-      assigneeName: taskAssignee,
-      dueDate: taskDueDate,
-      status: "todo",
-    });
-    setTaskTitle("");
-    setTaskAssignee("");
+
+    if (!isProduction) {
+      addTask(activity.id, {
+        divisionId: effectiveDivisionId,
+        title: taskTitle,
+        assigneeName: taskAssignee,
+        dueDate: taskDueDate,
+        status: "todo",
+      });
+      setTaskTitle("");
+      setTaskAssignee("");
+      setTaskError(null);
+      setShowAddTask(false);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setTaskSubmitting(true);
     setTaskError(null);
-    setShowAddTask(false);
+    setTaskActionError(null);
+    try {
+      await apiCreateActivityTask(activeWorkspace.id, activity.id, {
+        divisionId: effectiveDivisionId,
+        title: taskTitle.trim(),
+        description: "",
+        assigneeName: taskAssignee.trim(),
+        assigneeUserId: null,
+        dueDate: taskDueDate,
+        status: "todo",
+      });
+      setTaskTitle("");
+      setTaskAssignee("");
+      setShowAddTask(false);
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setTaskError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menambahkan tugas baru."
+      );
+    } finally {
+      setTaskSubmitting(false);
+    }
+  };
+
+  const handleTaskStatusChange = async (
+    taskId: string,
+    nextStatus: DemoTaskStatus
+  ) => {
+    if (isArchived || !canEdit) return;
+    if (!isProduction) {
+      updateTaskStatus(activity.id, taskId, nextStatus);
+      return;
+    }
+    if (!activeWorkspace || busyTaskId) return;
+
+    setBusyTaskId(taskId);
+    setTaskActionError(null);
+    try {
+      await apiUpdateActivityTask(activeWorkspace.id, activity.id, taskId, {
+        status: nextStatus,
+      });
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setTaskActionError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memperbarui status tugas."
+      );
+    } finally {
+      setBusyTaskId(null);
+    }
   };
 
   const handleAddDocument = (event: FormEvent) => {
@@ -520,15 +729,19 @@ export default function KegiatanDetailPage() {
                   Task and Monitoring
                 </h2>
                 <p className="panel-subtitle">
-                  {isProduction
-                    ? "Modul pengelolaan tugas belum tersedia pada tahap ini."
-                    : "Perbarui status tugas untuk langsung menghitung ulang Event Health dan Dashboard."}
+                  Perbarui status tugas untuk langsung menghitung ulang Event Health dan Dashboard.
                 </p>
               </div>
-              {!isProduction && !isArchived ? (
+              {canEdit ? (
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={activity.divisions.length === 0}
+                  title={
+                    activity.divisions.length === 0
+                      ? "Tambahkan divisi terlebih dahulu pada panel Divisi Kepanitiaan"
+                      : undefined
+                  }
                   onClick={() => {
                     setShowAddTask((prev) => !prev);
                     setTaskError(null);
@@ -539,6 +752,22 @@ export default function KegiatanDetailPage() {
                 </button>
               ) : null}
             </div>
+
+            {taskActionError ? (
+              <div
+                className="detail-banner"
+                role="alert"
+                style={{
+                  margin: "12px 18px 0 18px",
+                  borderColor: "var(--status-danger-border)",
+                  backgroundColor: "var(--status-danger-bg)",
+                  color: "var(--status-danger-text)",
+                }}
+              >
+                <AlertIcon size={15} style={{ flexShrink: 0 }} />
+                <span>{taskActionError}</span>
+              </div>
+            ) : null}
 
             {activity.divisions.length > 0 ? (
               <div
@@ -580,8 +809,12 @@ export default function KegiatanDetailPage() {
               </div>
             ) : null}
 
-            {showAddTask && !isArchived ? (
-              <form className="inline-form" onSubmit={handleAddTask} noValidate>
+            {showAddTask && canEdit ? (
+              <form
+                className="inline-form"
+                onSubmit={(e) => void handleAddTask(e)}
+                noValidate
+              >
                 {taskError ? (
                   <div className="inline-form-full field-error" role="alert">
                     {taskError}
@@ -649,12 +882,17 @@ export default function KegiatanDetailPage() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={taskSubmitting}
                     onClick={() => setShowAddTask(false)}
                   >
                     Batal
                   </button>
-                  <button type="submit" className="btn btn-primary btn-sm">
-                    Simpan Tugas
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={taskSubmitting}
+                  >
+                    {taskSubmitting ? "Menyimpan..." : "Simpan Tugas"}
                   </button>
                 </div>
               </form>
@@ -663,16 +901,18 @@ export default function KegiatanDetailPage() {
             {filteredTasks.length === 0 ? (
               <div className="empty-state">
                 <h3 className="empty-title">
-                  {isProduction
-                    ? "Modul Task and Monitoring belum aktif"
+                  {activity.divisions.length === 0
+                    ? "Tambahkan divisi terlebih dahulu"
                     : "Belum ada tugas pada tampilan ini"}
                 </h3>
                 <p className="empty-desc">
-                  {isProduction
-                    ? "Pengelolaan tugas per divisi dan indikator Event Health akan diaktifkan pada milestone berikutnya."
-                    : isArchived
-                      ? "Tidak ada catatan tugas pada divisi ini."
-                      : "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."}
+                  {isArchived
+                    ? "Tidak ada catatan tugas pada divisi ini."
+                    : activity.divisions.length === 0
+                      ? "Buat minimal satu divisi kustom pada panel Divisi Kepanitiaan sebelum menambahkan tugas."
+                      : canEdit
+                        ? "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."
+                        : "Belum ada tugas tercatat pada divisi ini."}
                 </p>
               </div>
             ) : (
@@ -682,6 +922,7 @@ export default function KegiatanDetailPage() {
                   const daysDelta = diffIsoDays(task.dueDate, referenceDate);
                   const isDone = task.status === "done";
                   const isCancelled = task.status === "cancelled";
+                  const taskBusy = busyTaskId === task.id;
 
                   return (
                     <div key={task.id} className="task-row">
@@ -690,11 +931,10 @@ export default function KegiatanDetailPage() {
                           type="checkbox"
                           className="task-checkbox"
                           checked={isDone}
-                          disabled={isArchived || isCancelled}
+                          disabled={!canEdit || isArchived || isCancelled || taskBusy}
                           aria-label={`Tandai tugas "${task.title}" selesai`}
                           onChange={(e) =>
-                            updateTaskStatus(
-                              activity.id,
+                            void handleTaskStatusChange(
                               task.id,
                               e.target.checked ? "done" : "in_progress",
                             )
@@ -729,10 +969,9 @@ export default function KegiatanDetailPage() {
                           id={`task-status-${task.id}`}
                           className="select task-status-select"
                           value={task.status}
-                          disabled={isArchived}
+                          disabled={!canEdit || isArchived || taskBusy}
                           onChange={(e) =>
-                            updateTaskStatus(
-                              activity.id,
+                            void handleTaskStatusChange(
                               task.id,
                               e.target.value as DemoTaskStatus,
                             )
@@ -913,23 +1152,103 @@ export default function KegiatanDetailPage() {
                   Divisi Kepanitiaan
                 </h2>
                 <p className="panel-subtitle">
-                  {isProduction
-                    ? "Modul struktur divisi kepanitiaan belum tersedia pada tahap ini."
-                    : "Klik divisi untuk menyaring daftar tugas di samping."}
+                  Klik divisi untuk menyaring daftar tugas di samping.
                 </p>
               </div>
+              {isProduction && canEdit ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setShowAddDivision((prev) => !prev);
+                    setDivisionError(null);
+                  }}
+                >
+                  <PlusIcon size={14} />
+                  <span>{showAddDivision ? "Tutup" : "Tambah Divisi"}</span>
+                </button>
+              ) : null}
             </div>
+
+            {divisionError ? (
+              <div
+                className="detail-banner"
+                role="alert"
+                style={{
+                  margin: "12px 18px 0 18px",
+                  borderColor: "var(--status-danger-border)",
+                  backgroundColor: "var(--status-danger-bg)",
+                  color: "var(--status-danger-text)",
+                }}
+              >
+                <AlertIcon size={15} style={{ flexShrink: 0 }} />
+                <span>{divisionError}</span>
+              </div>
+            ) : null}
+
+            {isProduction && showAddDivision && canEdit ? (
+              <form
+                className="inline-form"
+                onSubmit={(e) => void handleAddDivision(e)}
+                noValidate
+              >
+                <div className="field-group inline-form-full">
+                  <label htmlFor="new-div-name" className="field-label">
+                    Nama Divisi Kustom
+                  </label>
+                  <input
+                    id="new-div-name"
+                    type="text"
+                    className="input"
+                    placeholder="Contoh: Humas & Sponsorship"
+                    value={divisionName}
+                    onChange={(e) => setDivisionName(e.target.value)}
+                    disabled={divisionSubmitting}
+                    required
+                  />
+                </div>
+                <div className="field-group inline-form-full">
+                  <label htmlFor="new-div-coord" className="field-label">
+                    Koordinator (Opsional)
+                  </label>
+                  <input
+                    id="new-div-coord"
+                    type="text"
+                    className="input"
+                    placeholder="Contoh: Sinta Dewi"
+                    value={divisionCoordinator}
+                    onChange={(e) => setDivisionCoordinator(e.target.value)}
+                    disabled={divisionSubmitting}
+                  />
+                </div>
+                <div className="inline-form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={divisionSubmitting}
+                    onClick={() => setShowAddDivision(false)}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={divisionSubmitting}
+                  >
+                    {divisionSubmitting ? "Menyimpan..." : "Simpan Divisi"}
+                  </button>
+                </div>
+              </form>
+            ) : null}
 
             {activity.divisions.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">
-                  {isProduction ? "Divisi kepanitiaan belum aktif" : "Belum ada divisi"}
-                </h3>
-                {isProduction ? (
-                  <p className="empty-desc">
-                    Konfigurasi divisi kustom akan tersedia pada milestone Struktur Kepanitiaan &amp; Divisi.
-                  </p>
-                ) : null}
+                <h3 className="empty-title">Belum ada divisi kustom</h3>
+                <p className="empty-desc">
+                  {canEdit
+                    ? "Tambahkan divisi kepanitiaan (misalnya Acara, Humas, Logistik) untuk mulai mengelola tugas dan Event Health."
+                    : "Belum ada divisi kustom yang dikonfigurasi pada kegiatan ini."}
+                </p>
               </div>
             ) : (
               <div>
@@ -940,51 +1259,87 @@ export default function KegiatanDetailPage() {
                   const divHealth = calculateEventHealth(divTasks, referenceDate, {
                     isArchived,
                   });
-                  const coordinator = division.coordinatorMemberId
-                    ? memberMap.get(division.coordinatorMemberId)
-                    : null;
+                  const prodDiv = prodDivisionById.get(division.id);
+                  const coordinatorName = isProduction
+                    ? prodDiv?.coordinatorName
+                    : division.coordinatorMemberId
+                      ? memberMap.get(division.coordinatorMemberId)?.name
+                      : null;
                   const isSelected = selectedDivisionId === division.id;
 
                   return (
-                    <button
+                    <div
                       key={division.id}
-                      type="button"
-                      className={`division-item ${isSelected ? "selected" : ""}`}
-                      onClick={() =>
-                        setSelectedDivisionId((prev) =>
-                          prev === division.id ? "all" : division.id,
-                        )
-                      }
-                      aria-pressed={isSelected}
+                      style={{
+                        display: "flex",
+                        alignItems: "stretch",
+                        borderBottom: "1px solid var(--border-subtle)",
+                      }}
                     >
-                      <div className="division-top">
-                        <span className="division-name">{division.name}</span>
-                        <span className="progress-percent tabular-nums" style={{ fontSize: "0.75rem" }}>
-                          {divHealth.completionPercentage === null
-                            ? "—"
-                            : `${divHealth.completionPercentage}%`}
-                        </span>
-                      </div>
-                      <div className="division-meta">
-                        Koordinator: {coordinator ? coordinator.name : "Belum ditetapkan"} ·{" "}
-                        <span className="tabular-nums">
-                          {division.memberIds.length} anggota · {divHealth.completedCount}/
-                          {divHealth.nonCancelledCount} tugas
-                        </span>
-                      </div>
-                      <div className="progress-track">
+                      <button
+                        type="button"
+                        className={`division-item ${isSelected ? "selected" : ""}`}
+                        style={{ borderBottom: "none", flex: 1 }}
+                        onClick={() =>
+                          setSelectedDivisionId((prev) =>
+                            prev === division.id ? "all" : division.id,
+                          )
+                        }
+                        aria-pressed={isSelected}
+                      >
+                        <div className="division-top">
+                          <span className="division-name">{division.name}</span>
+                          <span className="progress-percent tabular-nums" style={{ fontSize: "0.75rem" }}>
+                            {divHealth.completionPercentage === null
+                              ? "—"
+                              : `${divHealth.completionPercentage}%`}
+                          </span>
+                        </div>
+                        <div className="division-meta">
+                          Koordinator: {coordinatorName || "Belum ditetapkan"} ·{" "}
+                          <span className="tabular-nums">
+                            {!isProduction ? `${division.memberIds.length} anggota · ` : ""}
+                            {divHealth.completedCount}/{divHealth.nonCancelledCount} tugas
+                          </span>
+                        </div>
+                        <div className="progress-track">
+                          <div
+                            className={`progress-fill ${
+                              divHealth.warningState === "needs_attention"
+                                ? "warn"
+                                : isArchived
+                                  ? "archive"
+                                  : ""
+                            }`}
+                            style={{ width: `${divHealth.completionPercentage ?? 0}%` }}
+                          />
+                        </div>
+                      </button>
+
+                      {isProduction && prodDiv?.canDelete ? (
                         <div
-                          className={`progress-fill ${
-                            divHealth.warningState === "needs_attention"
-                              ? "warn"
-                              : isArchived
-                                ? "archive"
-                                : ""
-                          }`}
-                          style={{ width: `${divHealth.completionPercentage ?? 0}%` }}
-                        />
-                      </div>
-                    </button>
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            paddingRight: 12,
+                            backgroundColor: isSelected
+                              ? "var(--accent-forest-soft)"
+                              : "transparent",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Hapus divisi kosong"
+                            aria-label={`Hapus divisi ${division.name}`}
+                            disabled={deletingDivisionId === division.id}
+                            onClick={() => void handleDeleteDivision(division.id)}
+                          >
+                            <TrashIcon size={14} />
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>

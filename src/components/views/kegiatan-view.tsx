@@ -23,6 +23,7 @@ import {
   ActivityStatusBadge,
   EventHealthProgress,
 } from "@/components/status-badges";
+import { toEventHealthSummary } from "@/lib/api/tasks";
 import {
   addDaysToIso,
   calculateActivityHealth,
@@ -298,12 +299,15 @@ function KegiatanContent() {
             </div>
 
             {filteredActivities.map((activity) => {
-              const health = calculateActivityHealth(activity, referenceDate);
               const prodMeta = getProductionActivityMeta(activity.id);
               const isArchived =
                 runtimeMode === "production_auth"
                   ? (prodMeta?.isArchived ?? activity.status === "archived")
                   : activity.status === "archived";
+              const health =
+                runtimeMode === "production_auth"
+                  ? toEventHealthSummary(prodMeta?.health, isArchived)
+                  : calculateActivityHealth(activity, referenceDate);
               const canEdit =
                 runtimeMode === "production_auth"
                   ? Boolean(prodMeta?.canEdit) && !isArchived
@@ -324,15 +328,16 @@ function KegiatanContent() {
                     </div>
                     <div className="activity-meta-line">
                       <span>Ketua: {activity.chairName}</span>
+                      <span className="tabular-nums">
+                        {runtimeMode === "production_auth"
+                          ? (prodMeta?.divisionCount ?? 0)
+                          : activity.divisions.length}{" "}
+                        divisi
+                      </span>
                       {runtimeMode === "local_demo" ? (
-                        <>
-                          <span className="tabular-nums">
-                            {activity.divisions.length} divisi
-                          </span>
-                          <span className="tabular-nums">
-                            {activity.documents.length} dokumen
-                          </span>
-                        </>
+                        <span className="tabular-nums">
+                          {activity.documents.length} dokumen
+                        </span>
                       ) : null}
                       {activity.period ? <span>Periode {activity.period}</span> : null}
                     </div>

@@ -16,9 +16,11 @@ import {
   ACTIVITY_STATUSES,
   EDITABLE_ACTIVITY_STATUSES,
   INVITATION_STATUSES,
+  TASK_STATUSES,
   isActivityStatus,
   isEditableActivityStatus,
   isInvitationStatus,
+  isTaskStatus,
 } from "@/types/domain";
 
 const TEST_NEON_URL_A =
@@ -103,6 +105,12 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(getTableName(schema.workspaceMember)).toBe("workspace_member");
     expect(getTableName(schema.activity)).toBe("activity");
     expect(getTableName(schema.workspaceInvitation)).toBe("workspace_invitation");
+    expect(getTableName(schema.activityDivision)).toBe("activity_division");
+    expect(getTableName(schema.activityTask)).toBe("activity_task");
+
+    expect(TASK_STATUSES).toEqual(["todo", "in_progress", "done", "cancelled"]);
+    expect(isTaskStatus("in_progress")).toBe(true);
+    expect(isTaskStatus("archived")).toBe(false);
 
     expect(INVITATION_STATUSES).toEqual([
       "pending",
@@ -134,11 +142,12 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
       .readdirSync(drizzleDir)
       .filter((file) => file.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(4);
+    expect(sqlFiles).toHaveLength(5);
     expect(sqlFiles[0]).toMatch(/^0000_.*\.sql$/);
     expect(sqlFiles[1]).toMatch(/^0001_.*\.sql$/);
     expect(sqlFiles[2]).toMatch(/^0002_.*\.sql$/);
     expect(sqlFiles[3]).toMatch(/^0003_.*\.sql$/);
+    expect(sqlFiles[4]).toMatch(/^0004_.*\.sql$/);
 
     const authMigrationSql = fs.readFileSync(
       path.join(drizzleDir, sqlFiles[0]!),
@@ -231,6 +240,25 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     );
     expect(invitationMigrationSql).toContain(
       'FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null'
+    );
+
+    const taskMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[4]!),
+      "utf8"
+    );
+    expect(taskMigrationSql).toContain(
+      `CREATE TYPE "public"."task_status" AS ENUM('todo', 'in_progress', 'done', 'cancelled')`
+    );
+    expect(taskMigrationSql).toContain('CREATE TABLE "activity_division"');
+    expect(taskMigrationSql).toContain('CREATE TABLE "activity_task"');
+    expect(taskMigrationSql).toContain('CONSTRAINT "activity_division_name_check"');
+    expect(taskMigrationSql).toContain('CONSTRAINT "activity_task_required_text_check"');
+    expect(taskMigrationSql).toContain('CONSTRAINT "activity_task_completion_state_check"');
+    expect(taskMigrationSql).toContain(
+      'CREATE UNIQUE INDEX "activity_division_activity_name_uidx"'
+    );
+    expect(taskMigrationSql).toContain(
+      'CREATE INDEX "activity_task_workspace_status_due_idx"'
     );
   });
 });

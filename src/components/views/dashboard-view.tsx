@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityFormModal } from "@/components/activity-modal";
 import { AppShell } from "@/components/app-shell";
 import { useDemoWorkspace } from "@/components/demo-provider";
@@ -17,20 +17,28 @@ import {
   EventHealthProgress,
 } from "@/components/status-badges";
 import {
+  apiGetWorkspaceDeadlines,
+  toEventHealthSummary,
+} from "@/lib/api/tasks";
+import {
   addDaysToIso,
   calculateActivityHealth,
   calculateDashboardMetrics,
   deriveUpcomingDeadlines,
+  diffIsoDays,
   formatDateRange,
   formatIndonesianDate,
   formatRelativeDueLabel,
 } from "@/lib/demo";
+import type { WorkspaceDeadlinesOverviewDTO } from "@/types/task";
 
 export default function DashboardPage() {
   const {
     runtimeMode,
     activeWorkspace,
     data,
+    prodActivities,
+    getProductionActivityMeta,
     activitiesLoading,
     activitiesError,
     reloadActivities,
@@ -40,16 +48,80 @@ export default function DashboardPage() {
     updateActivity,
   } = useDemoWorkspace();
   const [createOpen, setCreateOpen] = useState(false);
+  const [deadlinesState, setDeadlinesState] = useState<{
+    workspaceId: string;
+    overview: WorkspaceDeadlinesOverviewDTO;
+  } | null>(null);
 
-  const metrics = useMemo(
-    () => calculateDashboardMetrics(data, referenceDate),
-    [data, referenceDate],
-  );
+  const activeWorkspaceId =
+    runtimeMode === "production_auth" ? (activeWorkspace?.id ?? null) : null;
 
-  const deadlines = useMemo(
-    () => deriveUpcomingDeadlines(data.activities, referenceDate, 6),
-    [data.activities, referenceDate],
-  );
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadDeadlines() {
+      try {
+        const overview = await apiGetWorkspaceDeadlines(activeWorkspaceId!, 6, {
+          signal: controller.signal,
+        });
+        if (!active || controller.signal.aborted) return;
+        setDeadlinesState({ workspaceId: activeWorkspaceId!, overview });
+      } catch {
+        // Non-blocking: Dashboard still shows activities even if deadlines endpoint fails transiently
+      }
+    }
+
+    void loadDeadlines();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [activeWorkspaceId, prodActivities.length]);
+
+  const prodDeadlinesOverview =
+    deadlinesState && deadlinesState.workspaceId === activeWorkspaceId
+      ? deadlinesState.overview
+      : null;
+
+  const metrics = useMemo(() => {
+    const base = calculateDashboardMetrics(data, referenceDate);
+    if (runtimeMode !== "production_auth") return base;
+
+    const needingAttention = prodActivities.filter(
+      (a) => a.status === "active" && Boolean(a.health?.needsAttention)
+    ).length;
+
+    const overall = prodDeadlinesOverview?.overallHealth;
+    return {
+      ...base,
+      activitiesNeedingAttention: needingAttention,
+      overallCompletionPercentage: overall?.completionPercentage ?? null,
+      overallCompletedTasks: overall?.completedTasks ?? 0,
+      overallNonCancelledTasks: overall?.totalNonCancelledTasks ?? 0,
+    };
+  }, [data, referenceDate, runtimeMode, prodActivities, prodDeadlinesOverview]);
+
+  const deadlines = useMemo(() => {
+    if (runtimeMode !== "production_auth") {
+      return deriveUpcomingDeadlines(data.activities, referenceDate, 6);
+    }
+    if (!prodDeadlinesOverview) return [];
+    const refDate = prodDeadlinesOverview.referenceDate;
+    return prodDeadlinesOverview.deadlines.map((d) => ({
+      activityId: d.activityId,
+      activityTitle: d.activityTitle,
+      taskId: d.id,
+      taskTitle: d.title,
+      divisionName: d.divisionName,
+      assigneeName: d.assigneeName,
+      dueDate: d.dueDate,
+      status: d.status,
+      isOverdue: d.isOverdue,
+      daysDelta: diffIsoDays(d.dueDate, refDate),
+    }));
+  }, [runtimeMode, data.activities, referenceDate, prodDeadlinesOverview]);
 
   const featuredActivities = useMemo(() => {
     const priorityOrder = { active: 0, planned: 1, completed: 2, archived: 3 } as const;
@@ -213,7 +285,22 @@ export default function DashboardPage() {
                 <span style={{ textAlign: "right" }}>Aksi</span>
               </div>
               {displayedActivities.map((activity) => {
-                const health = calculateActivityHealth(activity, referenceDate);
+                const prodMeta =
+                  runtimeMode === "production_auth"
+                    ? getProductionActivityMeta(activity.id)
+                    : null;
+                const health =
+                  runtimeMode === "production_auth"
+                    ? toEventHealthSummary(
+                        prodMeta?.health,
+                        Boolean(prodMeta?.isArchived) ||
+                          activity.status === "archived"
+                      )
+                    : calculateActivityHealth(activity, referenceDate);
+                const divisionCount =
+                  runtimeMode === "production_auth"
+                    ? (prodMeta?.divisionCount ?? 0)
+                    : activity.divisions.length;
                 return (
                   <div key={activity.id} className="activity-row">
                     <div className="activity-main">
@@ -225,11 +312,9 @@ export default function DashboardPage() {
                       </div>
                       <div className="activity-meta-line">
                         <span>Ketua: {activity.chairName}</span>
-                        {runtimeMode === "local_demo" ? (
-                          <span className="tabular-nums">
-                            {activity.divisions.length} divisi
-                          </span>
-                        ) : null}
+                        <span className="tabular-nums">
+                          {divisionCount} divisi
+                        </span>
                         {activity.period ? <span>Periode {activity.period}</span> : null}
                       </div>
                     </div>
@@ -275,9 +360,7 @@ export default function DashboardPage() {
               <div className="empty-state">
                 <h3 className="empty-title">Tidak ada tenggat tugas aktif</h3>
                 <p className="empty-desc">
-                  {runtimeMode === "production_auth"
-                    ? "Modul Task and Monitoring akan diaktifkan pada milestone berikutnya."
-                    : "Seluruh tugas pada kegiatan aktif sudah selesai atau belum ada tugas yang ditambahkan."}
+                  Seluruh tugas pada kegiatan aktif sudah selesai atau belum ada tugas yang ditambahkan.
                 </p>
               </div>
             ) : (

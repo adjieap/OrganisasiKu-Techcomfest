@@ -92,6 +92,25 @@ export function isEditableActivityStatus(
 }
 
 /**
+ * Canonical task lifecycle statuses (`Task and Monitoring`).
+ * `cancelled` tasks are strictly excluded from Event Health denominators.
+ * `done` tasks synchronize with a non-null `completed_at` timestamp in PostgreSQL.
+ */
+export const TASK_STATUSES = [
+  "todo",
+  "in_progress",
+  "done",
+  "cancelled",
+] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+const TASK_STATUS_SET: ReadonlySet<string> = new Set(TASK_STATUSES);
+
+export function isTaskStatus(value: unknown): value is TaskStatus {
+  return typeof value === "string" && TASK_STATUS_SET.has(value);
+}
+
+/**
  * ISO 8601 calendar date string (`YYYY-MM-DD`) backed by PostgreSQL `date`
  * columns (`mode: "string"`) to avoid UTC day-shift bugs.
  */

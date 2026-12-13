@@ -5,6 +5,7 @@ import type { DatabaseClient, ManagedDatabaseHandle } from "@/lib/db";
 import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
 import { workspaceInvitation } from "@/lib/db/invitation-schema";
+import { activityDivision, activityTask } from "@/lib/db/task-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
 import {
   createLiveIntegrationContext,
@@ -181,14 +182,20 @@ describe("Live integration harness safety guards (offline unit verification)", (
 
     expect(() => tracker.trackActivity("   ")).toThrow(/empty activity ID/i);
     expect(() => tracker.trackInvitation("   ")).toThrow(/empty invitation ID/i);
+    expect(() => tracker.trackDivision("   ")).toThrow(/empty division ID/i);
+    expect(() => tracker.trackTask("   ")).toThrow(/empty task ID/i);
 
     tracker.trackUser("u-1");
     tracker.trackWorkspace("ws-1");
     tracker.trackMembership("m-1");
     expect(tracker.trackActivity("  act-1  ")).toBe("act-1");
     expect(tracker.trackInvitation("  inv-1  ")).toBe("inv-1");
+    expect(tracker.trackDivision("  div-1  ")).toBe("div-1");
+    expect(tracker.trackTask("  task-1  ")).toBe("task-1");
 
     expect(tracker.getTrackedCounts()).toEqual({
+      tasks: 1,
+      divisions: 1,
       invitations: 1,
       activities: 1,
       memberships: 1,
@@ -199,6 +206,8 @@ describe("Live integration harness safety guards (offline unit verification)", (
     await tracker.cleanup();
 
     expect(deleteOrder).toEqual([
+      activityTask,
+      activityDivision,
       workspaceInvitation,
       activity,
       workspaceMember,
@@ -206,16 +215,20 @@ describe("Live integration harness safety guards (offline unit verification)", (
       user,
     ]);
     expect(verifiedTables).toEqual([
+      activityTask,
+      activityDivision,
       workspaceInvitation,
       activity,
       workspaceMember,
       workspace,
       user,
     ]);
-    expect(deletePredicates).toHaveLength(5);
+    expect(deletePredicates).toHaveLength(7);
     expect(deletePredicates.every((p) => p !== undefined)).toBe(true);
     expect(executeSpy).not.toHaveBeenCalled();
     expect(tracker.getTrackedCounts()).toEqual({
+      tasks: 0,
+      divisions: 0,
       invitations: 0,
       activities: 0,
       memberships: 0,
@@ -225,8 +238,8 @@ describe("Live integration harness safety guards (offline unit verification)", (
 
     // Idempotent second cleanup performs zero database operations
     await tracker.cleanup();
-    expect(deleteOrder).toHaveLength(5);
-    expect(verifiedTables).toHaveLength(5);
+    expect(deleteOrder).toHaveLength(7);
+    expect(verifiedTables).toHaveLength(7);
   });
 
   it("retains surviving or unverified activity/workspace/member/user IDs for retry and succeeds when retry clears them (H-2 & F.2.4)", async () => {
@@ -285,6 +298,8 @@ describe("Live integration harness safety guards (offline unit verification)", (
     expect(agg.errors).toHaveLength(6);
     // Verified-absent act-cleared was removed, while all surviving/unverified IDs stay tracked for retry
     expect(tracker.getTrackedCounts()).toEqual({
+      tasks: 0,
+      divisions: 0,
       invitations: 0,
       activities: 1,
       memberships: 1,
@@ -296,6 +311,8 @@ describe("Live integration harness safety guards (offline unit verification)", (
     attempt = 2;
     await tracker.cleanup();
     expect(tracker.getTrackedCounts()).toEqual({
+      tasks: 0,
+      divisions: 0,
       invitations: 0,
       activities: 0,
       memberships: 0,
