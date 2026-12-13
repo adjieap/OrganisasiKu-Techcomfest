@@ -358,9 +358,42 @@ export default function LandingView({
   );
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const headerProgressRef = useRef<HTMLDivElement | null>(null);
   const heroStageRef = useRef<HTMLDivElement | null>(null);
   const heroRafRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Smooth GPU-composited scroll progress hairline on sticky header
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let rafId: number | null = null;
+
+    const updateProgress = () => {
+      rafId = null;
+      const bar = headerProgressRef.current;
+      if (!bar) return;
+      const maxScroll =
+        document.documentElement.scrollHeight - window.innerHeight;
+      const ratio =
+        maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 0;
+      bar.style.setProperty("--scroll-progress", ratio.toFixed(4));
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateProgress);
+      }
+    };
+
+    updateProgress();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Progressive scroll-triggered reveal with safe default visibility & reduced-motion support
   useEffect(() => {
@@ -599,6 +632,11 @@ export default function LandingView({
             </button>
           </div>
         </div>
+        <div
+          ref={headerProgressRef}
+          className="lp-scroll-progress"
+          aria-hidden="true"
+        />
 
         {mobileMenuOpen ? (
           <nav className="lp-mobile-drawer" aria-label="Menu navigasi seluler">
@@ -785,19 +823,26 @@ export default function LandingView({
                 </div>
 
                 <div className="lp-preview-body">
-                  <div className="lp-health-box">
+                  <div
+                    className={`lp-health-box ${
+                      heroHealth.percentage === 100 ? "complete" : ""
+                    }`}
+                  >
                     <div className="lp-health-head">
                       <span className="lp-health-title">
                         Event Health (Deterministik)
                       </span>
                       <span
-                        className={`badge ${
+                        key={heroHealth.needsAttention ? "warn" : "ok"}
+                        className={`badge lp-health-badge-animated ${
                           heroHealth.needsAttention ? "badge-warn" : "badge-ok"
                         }`}
                       >
                         {heroHealth.needsAttention
                           ? `Perlu Perhatian · ${heroHealth.overdue} terlambat`
-                          : "Sesuai Jadwal"}
+                          : heroHealth.percentage === 100
+                            ? "100% Tuntas · Siap Hari-H"
+                            : "Sesuai Jadwal"}
                       </span>
                     </div>
                     <div
@@ -842,7 +887,7 @@ export default function LandingView({
                       <button
                         key={task.id}
                         type="button"
-                        className="lp-preview-task-btn"
+                        className={`lp-preview-task-btn ${task.done ? "is-done" : ""}`}
                         aria-pressed={task.done}
                         onClick={() => toggleHeroTask(task.id)}
                       >
@@ -853,7 +898,7 @@ export default function LandingView({
                           >
                             {task.done ? <CheckIcon size={12} /> : null}
                           </span>
-                          <span>
+                          <span className="lp-preview-task-title-wrap">
                             <span
                               className={`lp-preview-task-title ${
                                 task.done ? "done" : ""
@@ -867,7 +912,8 @@ export default function LandingView({
                           </span>
                         </span>
                         <span
-                          className={`badge ${
+                          key={`${task.id}-${task.done ? "done" : "open"}`}
+                          className={`badge lp-health-badge-animated ${
                             task.done
                               ? "badge-ok"
                               : task.overdueWhenOpen
@@ -1094,7 +1140,10 @@ export default function LandingView({
                           <span>80% (4/5)</span>
                         </div>
                         <div className="lp-health-track">
-                          <div className="lp-health-fill" style={{ width: "80%" }} />
+                          <div
+                            className="lp-health-fill lp-division-fill delay-1"
+                            style={{ width: "80%" }}
+                          />
                         </div>
                       </div>
                       <div className="lp-division-row">
@@ -1104,7 +1153,7 @@ export default function LandingView({
                         </div>
                         <div className="lp-health-track">
                           <div
-                            className="lp-health-fill"
+                            className="lp-health-fill lp-division-fill delay-2"
                             style={{ width: "50%", backgroundColor: "#c85116" }}
                           />
                         </div>
@@ -1115,7 +1164,10 @@ export default function LandingView({
                           <span>100% (3/3)</span>
                         </div>
                         <div className="lp-health-track">
-                          <div className="lp-health-fill" style={{ width: "100%" }} />
+                          <div
+                            className="lp-health-fill lp-division-fill delay-3"
+                            style={{ width: "100%" }}
+                          />
                         </div>
                       </div>
                     </div>
@@ -1525,11 +1577,15 @@ export default function LandingView({
                         aria-hidden="true"
                       />
                     </button>
-                    {isOpen ? (
-                      <p id={`panel-${item.id}`} className="lp-faq-answer">
-                        {item.answer}
-                      </p>
-                    ) : null}
+                    <div
+                      id={`panel-${item.id}`}
+                      className={`lp-faq-panel ${isOpen ? "open" : ""}`}
+                      aria-hidden={!isOpen}
+                    >
+                      <div className="lp-faq-panel-inner">
+                        <p className="lp-faq-answer">{item.answer}</p>
+                      </div>
+                    </div>
                   </div>
                 );
               })}

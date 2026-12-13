@@ -290,17 +290,14 @@ export default function TemplateView() {
                             }))
                           }
                         />
-                        <span
-                          style={
-                            checked
-                              ? {
-                                  textDecoration: "line-through",
-                                  color: "var(--ink-muted)",
-                                }
-                              : undefined
-                          }
-                        >
-                          {step}
+                        <span>
+                          <span
+                            className={`template-checklist-text ${
+                              checked ? "done" : ""
+                            }`}
+                          >
+                            {step}
+                          </span>
                         </span>
                       </label>
                     </li>

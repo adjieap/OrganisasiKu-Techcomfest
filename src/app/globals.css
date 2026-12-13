@@ -1294,6 +1294,18 @@ a {
   flex: 1;
 }
 
+@keyframes taskCheckBounce {
+  0% {
+    transform: scale(0.82);
+  }
+  55% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 .task-checkbox {
   margin-top: 2px;
   width: 18px;
@@ -1301,6 +1313,11 @@ a {
   accent-color: var(--accent-forest);
   cursor: pointer;
   flex-shrink: 0;
+  transition: transform 160ms var(--ease-out);
+}
+
+.task-checkbox:checked {
+  animation: taskCheckBounce 240ms var(--ease-out);
 }
 
 .task-checkbox:disabled {
@@ -1308,20 +1325,26 @@ a {
 }
 
 .task-title {
+  display: inline;
   font-size: 0.875rem;
   font-weight: 550;
   color: var(--ink-primary);
   overflow-wrap: break-word;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.5px;
+  transition: background-size 280ms var(--ease-out), color 220ms var(--ease-out);
 }
 
 .task-title.done {
   color: var(--ink-muted);
-  text-decoration: line-through;
+  background-size: 100% 1.5px;
 }
 
 .task-title.cancelled {
   color: var(--ink-muted);
-  text-decoration: line-through;
+  background-size: 100% 1.5px;
 }
 
 .task-meta {
@@ -1537,6 +1560,31 @@ a {
 
   .detail-meta-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.template-checklist-text {
+  display: inline;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.5px;
+  transition: background-size 280ms var(--ease-out), color 220ms var(--ease-out);
+}
+
+.template-checklist-text.done {
+  color: var(--ink-muted);
+  background-size: 100% 1.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-checkbox:checked {
+    animation: none;
+  }
+
+  .task-title,
+  .template-checklist-text {
+    transition: none;
   }
 }
 
@@ -2192,6 +2240,31 @@ a {
   gap: 12px;
 }
 
+.template-checklist-text {
+  display: inline;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.5px;
+  transition: background-size 280ms var(--ease-out), color 220ms var(--ease-out);
+}
+
+.template-checklist-text.done {
+  color: var(--ink-muted);
+  background-size: 100% 1.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-checkbox:checked {
+    animation: none;
+  }
+
+  .task-title,
+  .template-checklist-text {
+    transition: none;
+  }
+}
+
 @media (max-width: 920px) {
   .auth-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -2510,6 +2583,31 @@ a {
   color: var(--ink-secondary);
   line-height: 1.45;
   cursor: pointer;
+}
+
+.template-checklist-text {
+  display: inline;
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 55%;
+  background-size: 0% 1.5px;
+  transition: background-size 280ms var(--ease-out), color 220ms var(--ease-out);
+}
+
+.template-checklist-text.done {
+  color: var(--ink-muted);
+  background-size: 100% 1.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-checkbox:checked {
+    animation: none;
+  }
+
+  .task-title,
+  .template-checklist-text {
+    transition: none;
+  }
 }
 
 @media (max-width: 920px) {
