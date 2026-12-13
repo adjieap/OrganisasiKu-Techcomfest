@@ -22,6 +22,7 @@ import {
   type WritableEventRepositoryContext,
   type WritableWorkspaceRepositoryContext,
 } from "@/server/repositories/base";
+import { getReadableDocumentVisibilitiesForRole } from "@/server/repositories/document.repository";
 import { getTodayJakartaIsoDate } from "@/server/repositories/task.repository";
 import type { ActivityListQuery, ActivitySummaryDTO } from "@/types/activity";
 import {
@@ -40,6 +41,7 @@ function toActivitySummaryDTO(
   canManageActivities: boolean,
   aggregates?: {
     readonly divisionCount?: number;
+    readonly documentCount?: number;
     readonly totalNonCancelledTasks?: number;
     readonly completedTasks?: number;
     readonly cancelledTasks?: number;
@@ -66,6 +68,7 @@ function toActivitySummaryDTO(
     canEdit: writable,
     canArchive: writable,
     divisionCount: Number(aggregates?.divisionCount ?? 0),
+    documentCount: Number(aggregates?.documentCount ?? 0),
     health: computeEventHealthSummary({
       totalNonCancelledTasks: Number(aggregates?.totalNonCancelledTasks ?? 0),
       completedTasks: Number(aggregates?.completedTasks ?? 0),
@@ -113,12 +116,18 @@ export async function listActivitiesByAuthorizedContext(
   }
 
   const todayIso = getTodayJakartaIsoDate();
+  const visibleDocScopes = getReadableDocumentVisibilitiesForRole(ctx.auth.role);
+  const visibilitySqlList = sql.join(
+    visibleDocScopes.map((v) => sql`${v}`),
+    sql`, `
+  );
 
   const rows = await ctx.db
     .select({
       activity,
       creatorName: user.name,
       divisionCount: sql<number>`(SELECT count(*)::int FROM "activity_division" d WHERE d."activity_id" = ${activity.id})`,
+      documentCount: sql<number>`(SELECT count(*)::int FROM "activity_document" doc WHERE doc."activity_id" = ${activity.id} AND doc."visibility"::text IN (${visibilitySqlList}))`,
       totalNonCancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" <> 'cancelled')`,
       completedTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'done')`,
       cancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'cancelled')`,
@@ -144,12 +153,18 @@ export async function getActivityByAuthorizedContext(
   assertVerifiedRepositoryContext(ctx, "event");
 
   const todayIso = getTodayJakartaIsoDate();
+  const visibleDocScopes = getReadableDocumentVisibilitiesForRole(ctx.auth.role);
+  const visibilitySqlList = sql.join(
+    visibleDocScopes.map((v) => sql`${v}`),
+    sql`, `
+  );
 
   const rows = await ctx.db
     .select({
       activity,
       creatorName: user.name,
       divisionCount: sql<number>`(SELECT count(*)::int FROM "activity_division" d WHERE d."activity_id" = ${activity.id})`,
+      documentCount: sql<number>`(SELECT count(*)::int FROM "activity_document" doc WHERE doc."activity_id" = ${activity.id} AND doc."visibility"::text IN (${visibilitySqlList}))`,
       totalNonCancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" <> 'cancelled')`,
       completedTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'done')`,
       cancelledTasks: sql<number>`(SELECT count(*)::int FROM "activity_task" t WHERE t."activity_id" = ${activity.id} AND t."status" = 'cancelled')`,

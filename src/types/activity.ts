@@ -22,6 +22,7 @@ export interface ActivitySummaryDTO {
   readonly canEdit: boolean;
   readonly canArchive: boolean;
   readonly divisionCount?: number;
+  readonly documentCount?: number;
   readonly health?: ActivityHealthSummaryDTO;
   readonly createdByUserId: string;
   readonly creatorName: string;

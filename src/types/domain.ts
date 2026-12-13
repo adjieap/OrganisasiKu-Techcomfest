@@ -142,6 +142,38 @@ export const DOCUMENT_CATEGORIES = [
 ] as const;
 export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
 
+const DOCUMENT_CATEGORY_SET: ReadonlySet<string> = new Set(DOCUMENT_CATEGORIES);
+
+export function isDocumentCategory(value: unknown): value is DocumentCategory {
+  return typeof value === "string" && DOCUMENT_CATEGORY_SET.has(value);
+}
+
+/**
+ * Role-based visibility scopes for Cloud Document links (PRODUCT.md):
+ * - `all_committee`: readable by all authorized participants of the event
+ *   (admins, internal members, and future event-scoped external committee).
+ * - `internal_only`: readable by workspace admins and active `anggota_internal`
+ *   (never exposed to `panitia_eksternal`).
+ * - `admin_only`: strictly restricted to workspace administrators
+ *   (`admin_ketua_organisasi` / `ketua_panitia_independen`).
+ */
+export const DOCUMENT_VISIBILITIES = [
+  "all_committee",
+  "internal_only",
+  "admin_only",
+] as const;
+export type DocumentVisibility = (typeof DOCUMENT_VISIBILITIES)[number];
+
+const DOCUMENT_VISIBILITY_SET: ReadonlySet<string> = new Set(
+  DOCUMENT_VISIBILITIES
+);
+
+export function isDocumentVisibility(
+  value: unknown
+): value is DocumentVisibility {
+  return typeof value === "string" && DOCUMENT_VISIBILITY_SET.has(value);
+}
+
 export interface AuthenticatedActor {
   readonly userId: string;
   readonly email: string;

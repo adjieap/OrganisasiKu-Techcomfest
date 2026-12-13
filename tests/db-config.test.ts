@@ -14,10 +14,14 @@ import * as schema from "@/lib/db/schema";
 import { ConfigurationError } from "@/lib/errors/app-error";
 import {
   ACTIVITY_STATUSES,
+  DOCUMENT_CATEGORIES,
+  DOCUMENT_VISIBILITIES,
   EDITABLE_ACTIVITY_STATUSES,
   INVITATION_STATUSES,
   TASK_STATUSES,
   isActivityStatus,
+  isDocumentCategory,
+  isDocumentVisibility,
   isEditableActivityStatus,
   isInvitationStatus,
   isTaskStatus,
@@ -107,6 +111,18 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(getTableName(schema.workspaceInvitation)).toBe("workspace_invitation");
     expect(getTableName(schema.activityDivision)).toBe("activity_division");
     expect(getTableName(schema.activityTask)).toBe("activity_task");
+    expect(getTableName(schema.activityDocument)).toBe("activity_document");
+
+    expect(DOCUMENT_CATEGORIES).toEqual(["proposal", "surat", "notulen", "lpj"]);
+    expect(isDocumentCategory("lpj")).toBe(true);
+    expect(isDocumentCategory("invoice")).toBe(false);
+    expect(DOCUMENT_VISIBILITIES).toEqual([
+      "all_committee",
+      "internal_only",
+      "admin_only",
+    ]);
+    expect(isDocumentVisibility("admin_only")).toBe(true);
+    expect(isDocumentVisibility("public")).toBe(false);
 
     expect(TASK_STATUSES).toEqual(["todo", "in_progress", "done", "cancelled"]);
     expect(isTaskStatus("in_progress")).toBe(true);
@@ -142,12 +158,13 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
       .readdirSync(drizzleDir)
       .filter((file) => file.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(5);
+    expect(sqlFiles).toHaveLength(6);
     expect(sqlFiles[0]).toMatch(/^0000_.*\.sql$/);
     expect(sqlFiles[1]).toMatch(/^0001_.*\.sql$/);
     expect(sqlFiles[2]).toMatch(/^0002_.*\.sql$/);
     expect(sqlFiles[3]).toMatch(/^0003_.*\.sql$/);
     expect(sqlFiles[4]).toMatch(/^0004_.*\.sql$/);
+    expect(sqlFiles[5]).toMatch(/^0005_.*\.sql$/);
 
     const authMigrationSql = fs.readFileSync(
       path.join(drizzleDir, sqlFiles[0]!),
@@ -259,6 +276,45 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     );
     expect(taskMigrationSql).toContain(
       'CREATE INDEX "activity_task_workspace_status_due_idx"'
+    );
+
+    const documentMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[5]!),
+      "utf8"
+    );
+    expect(documentMigrationSql).toContain(
+      `CREATE TYPE "public"."document_category" AS ENUM('proposal', 'surat', 'notulen', 'lpj')`
+    );
+    expect(documentMigrationSql).toContain(
+      `CREATE TYPE "public"."document_visibility" AS ENUM('all_committee', 'internal_only', 'admin_only')`
+    );
+    expect(documentMigrationSql).toContain('CREATE TABLE "activity_document"');
+    expect(documentMigrationSql).toContain(
+      'CONSTRAINT "activity_document_title_check"'
+    );
+    expect(documentMigrationSql).toContain(
+      'CONSTRAINT "activity_document_url_scheme_check"'
+    );
+    expect(documentMigrationSql).toContain(
+      'FOREIGN KEY ("workspace_id") REFERENCES "public"."workspace"("id") ON DELETE cascade'
+    );
+    expect(documentMigrationSql).toContain(
+      'FOREIGN KEY ("activity_id") REFERENCES "public"."activity"("id") ON DELETE cascade'
+    );
+    expect(documentMigrationSql).toContain(
+      'FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE restrict'
+    );
+    expect(documentMigrationSql).toContain(
+      'CREATE INDEX "activity_document_workspace_activity_idx"'
+    );
+    expect(documentMigrationSql).toContain(
+      'CREATE INDEX "activity_document_workspace_category_idx"'
+    );
+    expect(documentMigrationSql).toContain(
+      'CREATE INDEX "activity_document_workspace_visibility_idx"'
+    );
+    expect(documentMigrationSql).toContain(
+      'CREATE INDEX "activity_document_created_by_idx"'
     );
   });
 });

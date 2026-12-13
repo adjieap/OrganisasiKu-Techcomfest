@@ -32,6 +32,13 @@ import {
   createStaleRequestGuard,
 } from "@/lib/api/activities";
 import {
+  apiCreateActivityDocument,
+  apiDeleteActivityDocument,
+  apiListActivityDocuments,
+  DOCUMENT_CATEGORY_LABELS,
+  DOCUMENT_VISIBILITY_LABELS,
+} from "@/lib/api/documents";
+import {
   apiCreateActivityDivision,
   apiCreateActivityTask,
   apiDeleteActivityDivision,
@@ -57,6 +64,13 @@ import {
   type DemoTaskStatus,
 } from "@/lib/demo";
 import type { ActivitySummaryDTO } from "@/types/activity";
+import type { ActivityDocumentDTO } from "@/types/document";
+import {
+  DOCUMENT_CATEGORIES,
+  DOCUMENT_VISIBILITIES,
+  type DocumentCategory,
+  type DocumentVisibility,
+} from "@/types/domain";
 import type { ActivityDivisionDTO, ActivityTaskDTO } from "@/types/task";
 
 export default function KegiatanDetailPage() {
@@ -86,6 +100,7 @@ export default function KegiatanDetailPage() {
   const [prodDetail, setProdDetail] = useState<ActivitySummaryDTO | null>(null);
   const [prodDivisions, setProdDivisions] = useState<ActivityDivisionDTO[]>([]);
   const [prodTasks, setProdTasks] = useState<ActivityTaskDTO[]>([]);
+  const [prodDocuments, setProdDocuments] = useState<ActivityDocumentDTO[]>([]);
   const [prodDetailScopeKey, setProdDetailScopeKey] = useState<string | null>(
     null
   );
@@ -112,21 +127,26 @@ export default function KegiatanDetailPage() {
     setDetailNotFound(false);
 
     try {
-      const [fetched, fetchedDivisions, fetchedTasks] = await Promise.all([
-        apiGetWorkspaceActivity(activeWorkspace.id, activityId, {
-          signal: controller.signal,
-        }),
-        apiListActivityDivisions(activeWorkspace.id, activityId, {
-          signal: controller.signal,
-        }),
-        apiListActivityTasks(activeWorkspace.id, activityId, {
-          signal: controller.signal,
-        }),
-      ]);
+      const [fetched, fetchedDivisions, fetchedTasks, fetchedDocuments] =
+        await Promise.all([
+          apiGetWorkspaceActivity(activeWorkspace.id, activityId, {
+            signal: controller.signal,
+          }),
+          apiListActivityDivisions(activeWorkspace.id, activityId, {
+            signal: controller.signal,
+          }),
+          apiListActivityTasks(activeWorkspace.id, activityId, {
+            signal: controller.signal,
+          }),
+          apiListActivityDocuments(activeWorkspace.id, activityId, {
+            signal: controller.signal,
+          }),
+        ]);
       if (!detailGuardRef.current.isCurrent(seq, key)) return;
       setProdDetail(fetched);
       setProdDivisions(fetchedDivisions);
       setProdTasks(fetchedTasks);
+      setProdDocuments(fetchedDocuments);
       setProdDetailScopeKey(key);
       setDetailLoading(false);
     } catch (error) {
@@ -136,6 +156,7 @@ export default function KegiatanDetailPage() {
         setProdDetail(null);
         setProdDivisions([]);
         setProdTasks([]);
+        setProdDocuments([]);
         setProdDetailScopeKey(key);
         setDetailNotFound(true);
         setDetailLoading(false);
@@ -144,6 +165,7 @@ export default function KegiatanDetailPage() {
       setProdDetail(null);
       setProdDivisions([]);
       setProdTasks([]);
+      setProdDocuments([]);
       setProdDetailScopeKey(key);
       setDetailError(
         error instanceof ClientApiError
@@ -163,6 +185,7 @@ export default function KegiatanDetailPage() {
       setProdDetail(null);
       setProdDivisions([]);
       setProdTasks([]);
+      setProdDocuments([]);
       setProdDetailScopeKey(null);
       setDetailLoading(false);
       return;
@@ -191,6 +214,11 @@ export default function KegiatanDetailPage() {
     [isProduction, prodDetailScopeKey, scopeKey, prodTasks]
   );
 
+  const scopedProdDocuments = useMemo(
+    () => (isProduction && prodDetailScopeKey === scopeKey ? prodDocuments : []),
+    [isProduction, prodDetailScopeKey, scopeKey, prodDocuments]
+  );
+
   const activity = useMemo(() => {
     if (isProduction) {
       if (!syncedProdMeta) return null;
@@ -211,6 +239,19 @@ export default function KegiatanDetailPage() {
           dueDate: task.dueDate,
           status: task.status,
         })),
+        documents: scopedProdDocuments.map((doc) => ({
+          id: doc.id,
+          title: doc.title,
+          category: DOCUMENT_CATEGORY_LABELS[doc.category] as DemoDocumentCategory,
+          url: doc.externalUrl,
+          visibility:
+            doc.visibility === "internal_only"
+              ? ("Internal Organisasi" as const)
+              : doc.visibility === "admin_only"
+                ? ("Pengurus & Koordinator" as const)
+                : ("Seluruh Panitia" as const),
+          updatedAt: doc.updatedAt.slice(0, 10),
+        })),
       };
     }
     return data.activities.find((item) => item.id === activityId) ?? null;
@@ -219,6 +260,7 @@ export default function KegiatanDetailPage() {
     syncedProdMeta,
     scopedProdDivisions,
     scopedProdTasks,
+    scopedProdDocuments,
     data.activities,
     activityId,
   ]);
@@ -253,9 +295,16 @@ export default function KegiatanDetailPage() {
   const [showAddDoc, setShowAddDoc] = useState(false);
   const [docTitle, setDocTitle] = useState("");
   const [docCategory, setDocCategory] = useState<DemoDocumentCategory>("Proposal");
+  const [prodDocCategory, setProdDocCategory] =
+    useState<DocumentCategory>("proposal");
+  const [prodDocVisibility, setProdDocVisibility] =
+    useState<DocumentVisibility>("all_committee");
   const [docUrl, setDocUrl] = useState("");
+  const [docNotes, setDocNotes] = useState("");
   const [docVisibility, setDocVisibility] =
     useState<DemoDocumentLink["visibility"]>("Seluruh Panitia");
+  const [docSubmitting, setDocSubmitting] = useState(false);
+  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
 
   const memberMap = useMemo(
@@ -527,27 +576,83 @@ export default function KegiatanDetailPage() {
     }
   };
 
-  const handleAddDocument = (event: FormEvent) => {
+  const prodDocumentById = new Map(
+    scopedProdDocuments.map((doc) => [doc.id, doc])
+  );
+
+  const handleAddDocument = async (event: FormEvent) => {
     event.preventDefault();
-    if (isArchived) return;
+    if (isArchived || !canEdit || docSubmitting) return;
     if (docTitle.trim().length < 3) {
       setDocError("Judul dokumen minimal 3 karakter.");
       return;
     }
     if (!isValidExternalHttpUrl(docUrl)) {
-      setDocError("Masukkan tautan eksternal yang valid (diawali https:// atau http://).");
+      setDocError(
+        "Masukkan tautan eksternal yang valid (diawali https:// atau http://)."
+      );
       return;
     }
-    addDocumentLink(activity.id, {
-      title: docTitle,
-      category: docCategory,
-      url: docUrl,
-      visibility: docVisibility,
-    });
-    setDocTitle("");
-    setDocUrl("");
+
+    if (!isProduction) {
+      addDocumentLink(activity.id, {
+        title: docTitle,
+        category: docCategory,
+        url: docUrl,
+        visibility: docVisibility,
+      });
+      setDocTitle("");
+      setDocUrl("");
+      setDocError(null);
+      setShowAddDoc(false);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setDocSubmitting(true);
     setDocError(null);
-    setShowAddDoc(false);
+    try {
+      await apiCreateActivityDocument(activeWorkspace.id, activity.id, {
+        title: docTitle.trim(),
+        category: prodDocCategory,
+        externalUrl: docUrl.trim(),
+        visibility: prodDocVisibility,
+        notes: docNotes.trim(),
+      });
+      setDocTitle("");
+      setDocUrl("");
+      setDocNotes("");
+      setShowAddDoc(false);
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setDocError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menambahkan tautan dokumen."
+      );
+    } finally {
+      setDocSubmitting(false);
+    }
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    if (!isProduction || !activeWorkspace || isArchived || !canEdit || deletingDocId) {
+      return;
+    }
+    setDeletingDocId(docId);
+    setDocError(null);
+    try {
+      await apiDeleteActivityDocument(activeWorkspace.id, activity.id, docId);
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setDocError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menghapus tautan dokumen."
+      );
+    } finally {
+      setDeletingDocId(null);
+    }
   };
 
   const handleStatusChange = async (nextStatus: DemoActivityStatus) => {
@@ -997,12 +1102,10 @@ export default function KegiatanDetailPage() {
                   Cloud Document
                 </h2>
                 <p className="panel-subtitle">
-                  {isProduction
-                    ? "Modul tautan dokumen eksternal belum tersedia pada tahap ini."
-                    : "Metadata dan tautan eksternal (Proposal, Surat, Notulen, LPJ). Unggah berkas biner tidak aktif pada MVP."}
+                  Metadata dan tautan eksternal (Proposal, Surat, Notulen, LPJ). Unggah berkas biner tidak aktif pada MVP.
                 </p>
               </div>
-              {!isProduction && !isArchived ? (
+              {canEdit ? (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -1017,8 +1120,12 @@ export default function KegiatanDetailPage() {
               ) : null}
             </div>
 
-            {showAddDoc && !isArchived ? (
-              <form className="inline-form" onSubmit={handleAddDocument} noValidate>
+            {showAddDoc && canEdit ? (
+              <form
+                className="inline-form"
+                onSubmit={(e) => void handleAddDocument(e)}
+                noValidate
+              >
                 {docError ? (
                   <div className="inline-form-full field-error" role="alert">
                     {docError}
@@ -1035,6 +1142,7 @@ export default function KegiatanDetailPage() {
                     placeholder="Contoh: Notulen Rapat Pleno Divisi Acara"
                     value={docTitle}
                     onChange={(e) => setDocTitle(e.target.value)}
+                    disabled={docSubmitting}
                     required
                   />
                 </div>
@@ -1042,34 +1150,80 @@ export default function KegiatanDetailPage() {
                   <label htmlFor="doc-cat" className="field-label">
                     Kategori
                   </label>
-                  <select
-                    id="doc-cat"
-                    className="select"
-                    value={docCategory}
-                    onChange={(e) => setDocCategory(e.target.value as DemoDocumentCategory)}
-                  >
-                    <option value="Proposal">Proposal</option>
-                    <option value="Surat">Surat</option>
-                    <option value="Notulen">Notulen</option>
-                    <option value="LPJ">LPJ</option>
-                  </select>
+                  {isProduction ? (
+                    <select
+                      id="doc-cat"
+                      className="select"
+                      value={prodDocCategory}
+                      onChange={(e) =>
+                        setProdDocCategory(e.target.value as DocumentCategory)
+                      }
+                      disabled={docSubmitting}
+                    >
+                      {DOCUMENT_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {DOCUMENT_CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      id="doc-cat"
+                      className="select"
+                      value={docCategory}
+                      onChange={(e) =>
+                        setDocCategory(e.target.value as DemoDocumentCategory)
+                      }
+                    >
+                      <option value="Proposal">Proposal</option>
+                      <option value="Surat">Surat</option>
+                      <option value="Notulen">Notulen</option>
+                      <option value="LPJ">LPJ</option>
+                    </select>
+                  )}
                 </div>
                 <div className="field-group">
                   <label htmlFor="doc-vis" className="field-label">
                     Visibilitas
                   </label>
-                  <select
-                    id="doc-vis"
-                    className="select"
-                    value={docVisibility}
-                    onChange={(e) =>
-                      setDocVisibility(e.target.value as DemoDocumentLink["visibility"])
-                    }
-                  >
-                    <option value="Seluruh Panitia">Seluruh Panitia</option>
-                    <option value="Pengurus & Koordinator">Pengurus &amp; Koordinator</option>
-                    <option value="Internal Organisasi">Internal Organisasi</option>
-                  </select>
+                  {isProduction ? (
+                    <select
+                      id="doc-vis"
+                      className="select"
+                      value={prodDocVisibility}
+                      onChange={(e) =>
+                        setProdDocVisibility(
+                          e.target.value as DocumentVisibility
+                        )
+                      }
+                      disabled={docSubmitting}
+                    >
+                      {DOCUMENT_VISIBILITIES.map((vis) => (
+                        <option key={vis} value={vis}>
+                          {DOCUMENT_VISIBILITY_LABELS[vis]}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      id="doc-vis"
+                      className="select"
+                      value={docVisibility}
+                      onChange={(e) =>
+                        setDocVisibility(
+                          e.target.value as DemoDocumentLink["visibility"]
+                        )
+                      }
+                    >
+                      <option value="Seluruh Panitia">Seluruh Panitia</option>
+                      <option value="Pengurus & Koordinator">
+                        Pengurus &amp; Koordinator
+                      </option>
+                      <option value="Internal Organisasi">
+                        Internal Organisasi
+                      </option>
+                    </select>
+                  )}
                 </div>
                 <div className="field-group inline-form-full">
                   <label htmlFor="doc-url" className="field-label">
@@ -1082,19 +1236,41 @@ export default function KegiatanDetailPage() {
                     placeholder="https://drive.google.com/..."
                     value={docUrl}
                     onChange={(e) => setDocUrl(e.target.value)}
+                    disabled={docSubmitting}
                     required
                   />
                 </div>
+                {isProduction ? (
+                  <div className="field-group inline-form-full">
+                    <label htmlFor="doc-notes" className="field-label">
+                      Catatan Versi (Opsional)
+                    </label>
+                    <input
+                      id="doc-notes"
+                      type="text"
+                      className="input"
+                      placeholder="Contoh: Revisi final siap tanda tangan"
+                      value={docNotes}
+                      onChange={(e) => setDocNotes(e.target.value)}
+                      disabled={docSubmitting}
+                    />
+                  </div>
+                ) : null}
                 <div className="inline-form-actions">
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={docSubmitting}
                     onClick={() => setShowAddDoc(false)}
                   >
                     Batal
                   </button>
-                  <button type="submit" className="btn btn-primary btn-sm">
-                    Simpan Tautan
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={docSubmitting}
+                  >
+                    {docSubmitting ? "Menyimpan..." : "Simpan Tautan"}
                   </button>
                 </div>
               </form>
@@ -1102,43 +1278,62 @@ export default function KegiatanDetailPage() {
 
             {activity.documents.length === 0 ? (
               <div className="empty-state">
-                <h3 className="empty-title">
-                  {isProduction
-                    ? "Modul Cloud Document belum tersedia"
-                    : "Belum ada tautan dokumen"}
-                </h3>
+                <h3 className="empty-title">Belum ada tautan dokumen</h3>
                 <p className="empty-desc">
-                  {isProduction
-                    ? "Pengelolaan tautan dokumen eksternal (Proposal, Surat, Notulen, LPJ) akan diaktifkan pada milestone berikutnya."
-                    : "Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia."}
+                  Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia.
                 </p>
               </div>
             ) : (
               <div>
-                {activity.documents.map((doc) => (
-                  <div key={doc.id} className="doc-row">
-                    <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <DocumentCategoryBadge category={doc.category} />
-                        <span style={{ fontSize: "0.875rem", fontWeight: 550 }}>
-                          {doc.title}
+                {activity.documents.map((doc) => {
+                  const prodDoc = prodDocumentById.get(doc.id);
+                  const visibilityLabel = prodDoc
+                    ? DOCUMENT_VISIBILITY_LABELS[prodDoc.visibility]
+                    : doc.visibility;
+                  return (
+                    <div key={doc.id} className="doc-row">
+                      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <DocumentCategoryBadge category={doc.category} />
+                          <span style={{ fontSize: "0.875rem", fontWeight: 550 }}>
+                            {doc.title}
+                          </span>
+                        </div>
+                        <span className="deadline-meta tabular-nums">
+                          Akses: {visibilityLabel} · Diperbarui {formatIndonesianDate(doc.updatedAt)}
                         </span>
+                        {prodDoc?.notes ? (
+                          <span style={{ fontSize: "0.76rem", color: "var(--ink-secondary)" }}>
+                            {prodDoc.notes}
+                          </span>
+                        ) : null}
                       </div>
-                      <span className="deadline-meta tabular-nums">
-                        Akses: {doc.visibility} · Diperbarui {formatIndonesianDate(doc.updatedAt)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                        <a
+                          href={doc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="doc-link"
+                        >
+                          <span>Buka Tautan</span>
+                          <ExternalLinkIcon size={13} />
+                        </a>
+                        {isProduction && prodDoc?.canDelete ? (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Hapus tautan dokumen"
+                            aria-label={`Hapus tautan ${doc.title}`}
+                            disabled={deletingDocId === doc.id}
+                            onClick={() => void handleDeleteDocument(doc.id)}
+                          >
+                            <TrashIcon size={14} />
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                    <a
-                      href={doc.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="doc-link"
-                    >
-                      <span>Buka Tautan</span>
-                      <ExternalLinkIcon size={13} />
-                    </a>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

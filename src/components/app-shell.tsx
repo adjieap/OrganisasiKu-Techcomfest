@@ -16,6 +16,8 @@ import {
   ChevronDownIcon,
   CloseIcon,
   DashboardIcon,
+  FileTextIcon,
+  FolderIcon,
   LogOutIcon,
   MenuIcon,
   PlusIcon,
@@ -207,6 +209,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const isDashboard = pathname === "/";
   const isKegiatanList = pathname === "/kegiatan";
   const isMembers = pathname === "/anggota";
+  const isDocuments = pathname === "/dokumen";
+  const isTemplates = pathname === "/template";
   const isSettings = pathname === "/pengaturan";
 
   const handleWorkspaceSwitch = (targetId: string) => {
@@ -374,6 +378,30 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               <span>Anggota &amp; Peran</span>
             </span>
             <span className="nav-count">{activeWorkspace.activeMemberCount}</span>
+          </Link>
+
+          <Link
+            href="/dokumen"
+            className={`nav-link ${isDocuments ? "active" : ""}`}
+            aria-current={isDocuments ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <FolderIcon size={16} />
+              <span>Cloud Document</span>
+            </span>
+          </Link>
+
+          <Link
+            href="/template"
+            className={`nav-link ${isTemplates ? "active" : ""}`}
+            aria-current={isTemplates ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <FileTextIcon size={16} />
+              <span>Template Administrasi</span>
+            </span>
           </Link>
 
           <Link

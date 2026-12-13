@@ -334,11 +334,12 @@ function KegiatanContent() {
                           : activity.divisions.length}{" "}
                         divisi
                       </span>
-                      {runtimeMode === "local_demo" ? (
-                        <span className="tabular-nums">
-                          {activity.documents.length} dokumen
-                        </span>
-                      ) : null}
+                      <span className="tabular-nums">
+                        {runtimeMode === "production_auth"
+                          ? (prodMeta?.documentCount ?? 0)
+                          : activity.documents.length}{" "}
+                        dokumen
+                      </span>
                       {activity.period ? <span>Periode {activity.period}</span> : null}
                     </div>
                   </div>

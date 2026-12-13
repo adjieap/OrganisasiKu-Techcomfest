@@ -14,6 +14,7 @@ import {
 } from "@/lib/db";
 import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
+import { activityDocument } from "@/lib/db/document-schema";
 import { workspaceInvitation } from "@/lib/db/invitation-schema";
 import { activityDivision, activityTask } from "@/lib/db/task-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
@@ -159,6 +160,7 @@ export function loadAndAssertLiveIntegrationEnv(
 export class TestOwnershipTracker {
   public readonly runId: string;
   private sequence = 0;
+  private readonly ownedDocumentIds = new Set<string>();
   private readonly ownedTaskIds = new Set<string>();
   private readonly ownedDivisionIds = new Set<string>();
   private readonly ownedInvitationIds = new Set<string>();
@@ -210,6 +212,13 @@ export class TestOwnershipTracker {
     return id;
   }
 
+  public trackDocument(documentId: string): string {
+    const id = documentId.trim();
+    if (!id) throw new Error("Cannot track empty document ID.");
+    this.ownedDocumentIds.add(id);
+    return id;
+  }
+
   public trackTask(taskId: string): string {
     const id = taskId.trim();
     if (!id) throw new Error("Cannot track empty task ID.");
@@ -239,6 +248,7 @@ export class TestOwnershipTracker {
   }
 
   public getTrackedCounts(): {
+    documents: number;
     tasks: number;
     divisions: number;
     invitations: number;
@@ -248,6 +258,7 @@ export class TestOwnershipTracker {
     users: number;
   } {
     return {
+      documents: this.ownedDocumentIds.size,
       tasks: this.ownedTaskIds.size,
       divisions: this.ownedDivisionIds.size,
       invitations: this.ownedInvitationIds.size,
@@ -260,6 +271,7 @@ export class TestOwnershipTracker {
 
   public async cleanup(): Promise<void> {
     const errors: Error[] = [];
+    const documentIds = Array.from(this.ownedDocumentIds);
     const taskIds = Array.from(this.ownedTaskIds);
     const divisionIds = Array.from(this.ownedDivisionIds);
     const invitationIds = Array.from(this.ownedInvitationIds);
@@ -267,6 +279,23 @@ export class TestOwnershipTracker {
     const membershipIds = Array.from(this.ownedMembershipIds);
     const workspaceIds = Array.from(this.ownedWorkspaceIds);
     const userIds = Array.from(this.ownedUserIds);
+
+    // 0. Delete tracked documents FIRST (`created_by_user_id` uses ON DELETE RESTRICT).
+    if (documentIds.length > 0) {
+      try {
+        await this.db
+          .delete(activityDocument)
+          .where(inArray(activityDocument.id, documentIds));
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup failed deleting tracked activity_document rows (${documentIds.join(", ")}): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
 
     // 0a. Delete tracked tasks FIRST (`created_by_user_id` uses ON DELETE RESTRICT).
     if (taskIds.length > 0) {
@@ -385,8 +414,38 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 5. Verify absence across all seven tables; remove ONLY verified-absent IDs
+    // 5. Verify absence across all eight tables; remove ONLY verified-absent IDs
     //    so any remaining or unverified IDs stay tracked for retry in dispose().
+    if (documentIds.length > 0) {
+      try {
+        const remaining = await this.db
+          .select({ id: activityDocument.id })
+          .from(activityDocument)
+          .where(inArray(activityDocument.id, documentIds));
+        const surviving = new Set(remaining.map((r) => r.id));
+        for (const id of documentIds) {
+          if (!surviving.has(id)) {
+            this.ownedDocumentIds.delete(id);
+          }
+        }
+        if (surviving.size > 0) {
+          errors.push(
+            new Error(
+              `Cleanup verification failed: ${surviving.size} tracked activity_document row(s) still exist (${Array.from(surviving).join(", ")}).`
+            )
+          );
+        }
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup verification query failed for activity_document: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
     if (taskIds.length > 0) {
       try {
         const remaining = await this.db
