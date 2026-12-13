@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useAppSession } from "@/components/demo-provider";
-import { AlertIcon, BrandMarkIcon } from "@/components/icons";
+import { AlertIcon, ArrowRightIcon, BrandMarkIcon } from "@/components/icons";
 import { sanitizeRedirectPath } from "@/lib/auth/safe-redirect";
 
 function RegisterPageContent() {
@@ -228,6 +228,23 @@ function RegisterPageContent() {
               {submitting ? "Membuat akun..." : "Daftar & Lanjutkan"}
             </button>
           </form>
+
+          <div className="demo-callout" aria-label="Coba mode demo tanpa mendaftar">
+            <div>
+              <strong>Ingin melihat-lihat dulu?</strong> Coba seluruh fitur
+              OrganisasiKu secara interaktif tanpa mendaftar akun.
+            </div>
+            <div className="demo-callout-actions">
+              <Link
+                href="/demo"
+                className="btn btn-secondary btn-sm"
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                <span>Buka Mode Demo Tanpa Login</span>
+                <ArrowRightIcon size={14} />
+              </Link>
+            </div>
+          </div>
 
           <div className="auth-footer-link">
             Sudah memiliki akun?{" "}

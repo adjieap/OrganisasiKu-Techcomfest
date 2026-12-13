@@ -76,6 +76,37 @@ import {
 import type { WorkspaceSummaryDTO } from "@/types/workspace";
 
 export const ACTIVE_WORKSPACE_HINT_KEY = "organisasiku:selected-workspace:v1";
+export const ACTIVE_DEMO_WORKSPACE_HINT_KEY =
+  "organisasiku:demo:selected-workspace:v1";
+
+export type DemoRouteBase = "" | "/demo";
+
+/**
+ * Maps internal app paths into the active route namespace (`""` for real app,
+ * `"/demo"` for the public no-login demo sandbox).
+ */
+export function resolveDemoRouteHref(
+  routeBase: DemoRouteBase,
+  path: string
+): string {
+  if (!routeBase || !path.startsWith("/")) {
+    return path;
+  }
+  if (path === "/") {
+    return routeBase;
+  }
+  if (path.startsWith("/?")) {
+    return `${routeBase}${path.slice(1)}`;
+  }
+  if (
+    path === routeBase ||
+    path.startsWith(`${routeBase}/`) ||
+    path.startsWith(`${routeBase}?`)
+  ) {
+    return path;
+  }
+  return `${routeBase}${path}`;
+}
 
 export const DOMAIN_ROLE_LABELS: Record<DomainRole, string> = {
   admin_ketua_organisasi: "Admin / Ketua Organisasi",
@@ -182,6 +213,9 @@ export async function executeProductionSignOut(options: {
 interface AppSessionContextValue {
   // Mode & Auth State
   runtimeMode: "production_auth" | "local_demo";
+  isPublicDemo: boolean;
+  routeBase: DemoRouteBase;
+  resolveHref: (path: string) => string;
   sessionStatus: SessionLifecycleStatus;
   configError: string | null;
   sessionExpired: boolean;
@@ -254,22 +288,25 @@ const AppSessionContext = createContext<AppSessionContextValue | null>(null);
 
 const INITIAL_FALLBACK_DATA = createSeedWorkspaceData(FALLBACK_REFERENCE_DATE);
 
-function readWorkspaceHint(): string | null {
+function readWorkspaceHint(storageKey: string): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage.getItem(ACTIVE_WORKSPACE_HINT_KEY);
+    return window.localStorage.getItem(storageKey);
   } catch {
     return null;
   }
 }
 
-function writeWorkspaceHint(workspaceId: string | null): void {
+function writeWorkspaceHint(
+  storageKey: string,
+  workspaceId: string | null
+): void {
   if (typeof window === "undefined") return;
   try {
     if (!workspaceId) {
-      window.localStorage.removeItem(ACTIVE_WORKSPACE_HINT_KEY);
+      window.localStorage.removeItem(storageKey);
     } else {
-      window.localStorage.setItem(ACTIVE_WORKSPACE_HINT_KEY, workspaceId);
+      window.localStorage.setItem(storageKey, workspaceId);
     }
   } catch {
     // Ignore storage error.
@@ -355,12 +392,25 @@ function buildProductionWorkspaceProjection(
 
 export function DemoProvider({
   initialBootstrap,
+  routeBase = "",
+  autoSignInDemo = false,
   children,
 }: {
   initialBootstrap: InitialServerBootstrap;
+  routeBase?: DemoRouteBase;
+  autoSignInDemo?: boolean;
   children: ReactNode;
 }) {
   const runtimeMode = initialBootstrap.runtimeMode;
+  const isPublicDemo = routeBase === "/demo";
+  const workspaceHintKey = isPublicDemo
+    ? ACTIVE_DEMO_WORKSPACE_HINT_KEY
+    : ACTIVE_WORKSPACE_HINT_KEY;
+
+  const resolveHref = useCallback(
+    (path: string) => resolveDemoRouteHref(routeBase, path),
+    [routeBase]
+  );
 
   const [sessionStatus, setSessionStatus] = useState<SessionLifecycleStatus>(() => {
     if (runtimeMode === "production_auth") {
@@ -426,13 +476,13 @@ export function DemoProvider({
     setReferenceDate(today);
 
     if (runtimeMode === "production_auth") {
-      const hint = readWorkspaceHint();
+      const hint = readWorkspaceHint(workspaceHintKey);
       if (hint && initialBootstrap.workspaces.some((w) => w.id === hint)) {
         setSelectedWorkspaceId(hint);
       } else {
         const fallbackId = initialBootstrap.workspaces[0]?.id ?? null;
         setSelectedWorkspaceId(fallbackId);
-        writeWorkspaceHint(fallbackId);
+        writeWorkspaceHint(workspaceHintKey, fallbackId);
       }
       setIsHydrated(true);
       return;
@@ -441,27 +491,42 @@ export function DemoProvider({
     // Explicit local_demo hydration
     const loadedStore = loadDemoMultiStore(window.localStorage, today);
     saveDemoMultiStore(window.localStorage, loadedStore);
-    const demoUser = loadDemoSessionUser(window.localStorage, loadedStore);
+    let demoUser = loadDemoSessionUser(window.localStorage, loadedStore);
+
+    if (!demoUser && autoSignInDemo) {
+      const preset = DEMO_QUICK_ACCOUNTS.admin;
+      const match = loadedStore.accounts.find((a) => a.userId === preset.userId);
+      demoUser = match
+        ? { userId: match.userId, name: match.name, email: match.email }
+        : { userId: preset.userId, name: preset.name, email: preset.email };
+      saveDemoSessionUser(window.localStorage, demoUser.userId);
+    }
+
     setDemoStore(loadedStore);
 
     if (demoUser) {
       setUser(demoUser);
       setSessionStatus("authenticated");
       const accessible = listDemoWorkspacesForUser(loadedStore, demoUser.userId);
-      const hint = readWorkspaceHint();
+      const hint = readWorkspaceHint(workspaceHintKey);
       const validId =
         hint && accessible.some((w) => w.id === hint)
           ? hint
           : (accessible[0]?.id ?? null);
       setSelectedWorkspaceId(validId);
-      writeWorkspaceHint(validId);
+      writeWorkspaceHint(workspaceHintKey, validId);
     } else {
       setUser(null);
       setSessionStatus("unauthenticated");
       setSelectedWorkspaceId(null);
     }
     setIsHydrated(true);
-  }, [runtimeMode, initialBootstrap.workspaces]);
+  }, [
+    runtimeMode,
+    initialBootstrap.workspaces,
+    autoSignInDemo,
+    workspaceHintKey,
+  ]);
 
   const workspaces: WorkspaceSummaryDTO[] = useMemo(() => {
     if (runtimeMode === "production_auth") {
@@ -495,11 +560,11 @@ export function DemoProvider({
     setUser(null);
     setProdWorkspaces([]);
     setSelectedWorkspaceId(null);
-    writeWorkspaceHint(null);
+    writeWorkspaceHint(workspaceHintKey, null);
     setSessionExpiresAt(null);
     setSessionExpired(true);
     setSessionStatus("unauthenticated");
-  }, [resetProductionActivities]);
+  }, [resetProductionActivities, workspaceHintKey]);
 
   const loadActivitiesForWorkspace = useCallback(
     async (workspaceId: string) => {
@@ -604,13 +669,13 @@ export function DemoProvider({
       setProdWorkspaces(result.workspaces);
       setSessionStatus("authenticated");
       setSelectedWorkspaceId((prev) => {
-        const hint = prev ?? readWorkspaceHint();
+        const hint = prev ?? readWorkspaceHint(workspaceHintKey);
         if (hint && result.workspaces.some((w) => w.id === hint)) {
-          writeWorkspaceHint(hint);
+          writeWorkspaceHint(workspaceHintKey, hint);
           return hint;
         }
         const firstId = result.workspaces[0]?.id ?? null;
-        writeWorkspaceHint(firstId);
+        writeWorkspaceHint(workspaceHintKey, firstId);
         return firstId;
       });
       return { authenticated: true };
@@ -627,7 +692,7 @@ export function DemoProvider({
       setSessionStatus("config_error");
       return { authenticated: false, error: message };
     }
-  }, [runtimeMode, handleUnauthorizedError]);
+  }, [runtimeMode, handleUnauthorizedError, workspaceHintKey]);
 
   // Monitor production session expiry client-side
   useEffect(() => {
@@ -657,7 +722,7 @@ export function DemoProvider({
         resetProductionActivities();
       }
       setSelectedWorkspaceId(target.id);
-      writeWorkspaceHint(target.id);
+      writeWorkspaceHint(workspaceHintKey, target.id);
       showToast(`Beralih ke ruang kerja "${target.name}".`);
     },
     [
@@ -666,6 +731,7 @@ export function DemoProvider({
       activeWorkspace?.id,
       resetProductionActivities,
       showToast,
+      workspaceHintKey,
     ]
   );
 
@@ -681,7 +747,7 @@ export function DemoProvider({
         const accessible = listDemoWorkspacesForUser(demoStore, res.actor.userId);
         const firstId = accessible[0]?.id ?? null;
         setSelectedWorkspaceId(firstId);
-        writeWorkspaceHint(firstId);
+        writeWorkspaceHint(workspaceHintKey, firstId);
         showToast(`Selamat datang kembali, ${res.actor.name}.`);
         return { ok: true as const };
       }
@@ -699,7 +765,7 @@ export function DemoProvider({
           "Gagal masuk. Periksa email dan kata sandi Anda.",
       });
     },
-    [runtimeMode, demoStore, refreshSession, showToast]
+    [runtimeMode, demoStore, refreshSession, showToast, workspaceHintKey]
   );
 
   const signUp = useCallback(
@@ -714,7 +780,7 @@ export function DemoProvider({
         setSessionExpired(false);
         setSessionStatus("authenticated");
         setSelectedWorkspaceId(null);
-        writeWorkspaceHint(null);
+        writeWorkspaceHint(workspaceHintKey, null);
         showToast(`Akun demo "${res.actor.name}" dibuat. Lanjutkan membuat ruang kerja.`);
         return { ok: true as const };
       }
@@ -732,7 +798,7 @@ export function DemoProvider({
         fallbackErrorMessage: "Gagal mendaftar. Periksa data akun Anda.",
       });
     },
-    [runtimeMode, demoStore, refreshSession, showToast]
+    [runtimeMode, demoStore, refreshSession, showToast, workspaceHintKey]
   );
 
   const signOut = useCallback(async (): Promise<AuthActionResult> => {
@@ -740,7 +806,7 @@ export function DemoProvider({
       saveDemoSessionUser(window.localStorage, null);
       setUser(null);
       setSelectedWorkspaceId(null);
-      writeWorkspaceHint(null);
+      writeWorkspaceHint(workspaceHintKey, null);
       setSessionExpired(false);
       setSessionStatus("unauthenticated");
       showToast("Anda telah keluar dari sesi demo.");
@@ -754,14 +820,14 @@ export function DemoProvider({
         setUser(null);
         setProdWorkspaces([]);
         setSelectedWorkspaceId(null);
-        writeWorkspaceHint(null);
+        writeWorkspaceHint(workspaceHintKey, null);
         setSessionExpiresAt(null);
         setSessionExpired(false);
         setSessionStatus("unauthenticated");
       },
       showToast,
     });
-  }, [runtimeMode, resetProductionActivities, showToast]);
+  }, [runtimeMode, resetProductionActivities, showToast, workspaceHintKey]);
 
   const signInDemoQuick = useCallback(
     (account: "admin" | "member") => {
@@ -778,10 +844,10 @@ export function DemoProvider({
       const accessible = listDemoWorkspacesForUser(demoStore, actor.userId);
       const firstId = accessible[0]?.id ?? null;
       setSelectedWorkspaceId(firstId);
-      writeWorkspaceHint(firstId);
+      writeWorkspaceHint(workspaceHintKey, firstId);
       showToast(`Masuk ke Mode Demo sebagai ${actor.name}.`);
     },
-    [runtimeMode, demoStore, showToast]
+    [runtimeMode, demoStore, showToast, workspaceHintKey]
   );
 
   const createWorkspace = useCallback(
@@ -796,7 +862,7 @@ export function DemoProvider({
         saveDemoMultiStore(window.localStorage, res.next);
         setDemoStore(res.next);
         setSelectedWorkspaceId(res.workspace.id);
-        writeWorkspaceHint(res.workspace.id);
+        writeWorkspaceHint(workspaceHintKey, res.workspace.id);
         showToast(`Ruang kerja "${res.workspace.name}" berhasil dibuat.`);
         return { ok: true as const, workspace: res.workspace };
       }
@@ -805,7 +871,7 @@ export function DemoProvider({
         const created = await apiCreateWorkspace(payload);
         setProdWorkspaces((prev) => [...prev, created]);
         setSelectedWorkspaceId(created.id);
-        writeWorkspaceHint(created.id);
+        writeWorkspaceHint(workspaceHintKey, created.id);
         showToast(`Ruang kerja "${created.name}" berhasil dibuat.`);
         return { ok: true as const, workspace: created };
       } catch (error) {
@@ -823,7 +889,14 @@ export function DemoProvider({
         };
       }
     },
-    [runtimeMode, user, demoStore, showToast, handleUnauthorizedError]
+    [
+      runtimeMode,
+      user,
+      demoStore,
+      showToast,
+      handleUnauthorizedError,
+      workspaceHintKey,
+    ]
   );
 
   const updateActiveWorkspaceSettings = useCallback(
@@ -901,7 +974,9 @@ export function DemoProvider({
   );
 
   const canCreateActivity = useMemo(() => {
-    if (runtimeMode === "local_demo") return true;
+    if (runtimeMode === "local_demo") {
+      return activeWorkspace ? activeWorkspace.canManageSettings : true;
+    }
     return Boolean(activeWorkspace?.canManageSettings);
   }, [runtimeMode, activeWorkspace]);
 
@@ -1333,16 +1408,19 @@ export function DemoProvider({
       );
       const firstId = nextWs[0]?.id ?? null;
       setSelectedWorkspaceId(firstId);
-      writeWorkspaceHint(firstId);
+      writeWorkspaceHint(workspaceHintKey, firstId);
     }
     showToast("Data demo lokal dikembalikan ke kondisi awal.");
-  }, [runtimeMode, user, showToast]);
+  }, [runtimeMode, user, showToast, workspaceHintKey]);
 
   const dismissToast = useCallback(() => setToastMessage(null), []);
 
   const value = useMemo<AppSessionContextValue>(
     () => ({
       runtimeMode,
+      isPublicDemo,
+      routeBase,
+      resolveHref,
       sessionStatus,
       configError,
       sessionExpired,
@@ -1381,6 +1459,9 @@ export function DemoProvider({
     }),
     [
       runtimeMode,
+      isPublicDemo,
+      routeBase,
+      resolveHref,
       sessionStatus,
       configError,
       sessionExpired,

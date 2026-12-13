@@ -35,6 +35,7 @@ import type { WorkspaceDeadlinesOverviewDTO } from "@/types/task";
 export default function DashboardPage() {
   const {
     runtimeMode,
+    resolveHref,
     activeWorkspace,
     data,
     prodActivities,
@@ -168,7 +169,7 @@ export default function DashboardPage() {
           <span className="kpi-meta">
             {runtimeMode === "production_auth" ? (
               <Link
-                href="/anggota"
+                href={resolveHref("/anggota")}
                 style={{ color: "var(--accent-forest)", textDecoration: "none", fontWeight: 550 }}
               >
                 Anggota aktif ruang kerja →
@@ -230,7 +231,7 @@ export default function DashboardPage() {
                 Progres dihitung deterministik dari total tugas non-dibatalkan per kegiatan.
               </p>
             </div>
-            <Link href="/kegiatan" className="btn btn-secondary btn-sm">
+            <Link href={resolveHref("/kegiatan")} className="btn btn-secondary btn-sm">
               <span>Lihat Semua</span>
               <ArrowRightIcon size={14} />
             </Link>
@@ -305,7 +306,7 @@ export default function DashboardPage() {
                   <div key={activity.id} className="activity-row">
                     <div className="activity-main">
                       <div className="activity-title-line">
-                        <Link href={`/kegiatan/${activity.id}`} className="activity-link">
+                        <Link href={resolveHref(`/kegiatan/${activity.id}`)} className="activity-link">
                           {activity.title}
                         </Link>
                         <ActivityStatusBadge status={activity.status} />
@@ -330,7 +331,7 @@ export default function DashboardPage() {
 
                     <div className="row-actions">
                       <Link
-                        href={`/kegiatan/${activity.id}`}
+                        href={resolveHref(`/kegiatan/${activity.id}`)}
                         className="btn btn-secondary btn-sm"
                       >
                         Detail
@@ -368,7 +369,7 @@ export default function DashboardPage() {
                 {deadlines.map((item) => (
                   <Link
                     key={`${item.activityId}-${item.taskId}`}
-                    href={`/kegiatan/${item.activityId}`}
+                    href={resolveHref(`/kegiatan/${item.activityId}`)}
                     className="deadline-item"
                   >
                     <div className="deadline-body">
@@ -433,7 +434,7 @@ export default function DashboardPage() {
               ].map((row) => (
                 <Link
                   key={row.status}
-                  href={`/kegiatan?status=${row.status}`}
+                  href={resolveHref(`/kegiatan?status=${row.status}`)}
                   className="deadline-item"
                   style={{ alignItems: "center" }}
                 >

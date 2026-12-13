@@ -79,8 +79,10 @@ export default function KegiatanDetailPage() {
 
   const {
     runtimeMode,
+    resolveHref,
     sessionStatus,
     activeWorkspace,
+    canCreateActivity,
     data,
     getProductionActivityMeta,
     reloadActivities,
@@ -341,7 +343,7 @@ export default function KegiatanDetailPage() {
                 <RefreshIcon size={14} />
                 <span>Muat Ulang</span>
               </button>
-              <Link href="/kegiatan" className="btn btn-primary btn-sm">
+              <Link href={resolveHref("/kegiatan")} className="btn btn-primary btn-sm">
                 Kembali ke Daftar Kegiatan
               </Link>
             </div>
@@ -362,7 +364,7 @@ export default function KegiatanDetailPage() {
                 ? "Kegiatan tidak ditemukan pada ruang kerja aktif Anda atau alamat tautan tidak valid."
                 : "Kegiatan mungkin telah dihapus dari data demo lokal atau alamat tautan tidak valid."}
             </p>
-            <Link href="/kegiatan" className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
+            <Link href={resolveHref("/kegiatan")} className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
               Kembali ke Daftar Kegiatan
             </Link>
           </div>
@@ -376,7 +378,7 @@ export default function KegiatanDetailPage() {
     : activity.status === "archived";
   const canEdit = isProduction
     ? Boolean(syncedProdMeta?.canEdit) && !isArchived
-    : !isArchived;
+    : canCreateActivity && !isArchived;
   const canArchive = isProduction
     ? Boolean(syncedProdMeta?.canArchive) && !isArchived
     : false;
@@ -709,9 +711,9 @@ export default function KegiatanDetailPage() {
       }
     >
       <nav className="breadcrumb" aria-label="Breadcrumb">
-        <Link href="/">Dashboard</Link>
+        <Link href={resolveHref("/")}>Dashboard</Link>
         <ChevronRightIcon size={14} />
-        <Link href="/kegiatan">Program &amp; Kegiatan</Link>
+        <Link href={resolveHref("/kegiatan")}>Program &amp; Kegiatan</Link>
         <ChevronRightIcon size={14} />
         <span style={{ color: "var(--ink-primary)", fontWeight: 550 }}>
           {activity.title}

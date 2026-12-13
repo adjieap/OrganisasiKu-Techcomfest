@@ -62,6 +62,8 @@ function OnboardingPageContent() {
 
   const {
     runtimeMode,
+    isPublicDemo,
+    resolveHref,
     sessionStatus,
     user,
     workspaces,
@@ -94,9 +96,9 @@ function OnboardingPageContent() {
       workspaces.length > 0 &&
       !allowAdditionalCreate
     ) {
-      router.replace("/");
+      router.replace(resolveHref("/"));
     }
-  }, [sessionStatus, workspaces.length, allowAdditionalCreate, router]);
+  }, [sessionStatus, workspaces.length, allowAdditionalCreate, router, resolveHref]);
 
   if (sessionStatus !== "authenticated" || !user) {
     return (
@@ -143,13 +145,17 @@ function OnboardingPageContent() {
         setErrorMessage(result.error);
         return;
       }
-      router.push("/");
+      router.push(resolveHref("/"));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleSignOut = async () => {
+    if (isPublicDemo) {
+      router.push("/login");
+      return;
+    }
     await executeOnboardingSignOut({
       explicitSignOutRef,
       signOut,
@@ -183,7 +189,7 @@ function OnboardingPageContent() {
           ) : null}
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {workspaces.length > 0 ? (
-              <Link href="/" className="btn btn-secondary btn-sm">
+              <Link href={resolveHref("/")} className="btn btn-secondary btn-sm">
                 Dashboard
               </Link>
             ) : null}
@@ -350,7 +356,7 @@ function OnboardingPageContent() {
 
             <div className="modal-footer">
               {workspaces.length > 0 ? (
-                <Link href="/" className="btn btn-secondary">
+                <Link href={resolveHref("/")} className="btn btn-secondary">
                   Batal
                 </Link>
               ) : null}

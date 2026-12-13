@@ -100,6 +100,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const router = useRouter();
   const {
     runtimeMode,
+    isPublicDemo,
+    resolveHref,
     sessionStatus,
     configError,
     sessionExpired,
@@ -108,6 +110,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     activeWorkspace,
     selectWorkspace,
     signOut,
+    signInDemoQuick,
     data,
     resetDemoData,
   } = useDemoWorkspace();
@@ -132,9 +135,9 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     }
 
     if (sessionStatus === "authenticated" && workspaces.length === 0) {
-      router.replace("/onboarding");
+      router.replace(resolveHref("/onboarding"));
     }
-  }, [sessionStatus, sessionExpired, workspaces.length, pathname, router]);
+  }, [sessionStatus, sessionExpired, workspaces.length, pathname, router, resolveHref]);
 
   useEffect(() => {
     if (!mobileMenuOpen && !switcherOpen) return;
@@ -206,12 +209,19 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const activeActivities = data.activities.filter((a) => a.status === "active");
   const totalActivitiesCount = data.activities.length;
 
-  const isDashboard = pathname === "/";
-  const isKegiatanList = pathname === "/kegiatan";
-  const isMembers = pathname === "/anggota";
-  const isDocuments = pathname === "/dokumen";
-  const isTemplates = pathname === "/template";
-  const isSettings = pathname === "/pengaturan";
+  const dashboardHref = resolveHref("/");
+  const kegiatanHref = resolveHref("/kegiatan");
+  const membersHref = resolveHref("/anggota");
+  const documentsHref = resolveHref("/dokumen");
+  const templatesHref = resolveHref("/template");
+  const settingsHref = resolveHref("/pengaturan");
+
+  const isDashboard = pathname === dashboardHref;
+  const isKegiatanList = pathname === kegiatanHref;
+  const isMembers = pathname === membersHref;
+  const isDocuments = pathname === documentsHref;
+  const isTemplates = pathname === templatesHref;
+  const isSettings = pathname === settingsHref;
 
   const handleWorkspaceSwitch = (targetId: string) => {
     setSwitcherOpen(false);
@@ -219,12 +229,18 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     if (targetId === activeWorkspace.id) return;
     selectWorkspace(targetId);
     // If user is currently viewing an activity detail from another workspace, navigate cleanly to dashboard
-    if (pathname.startsWith("/kegiatan/")) {
-      router.push("/");
+    if (pathname.startsWith(`${kegiatanHref}/`)) {
+      router.push(dashboardHref);
     }
   };
 
   const handleSignOut = async () => {
+    if (isPublicDemo) {
+      setMobileMenuOpen(false);
+      setSwitcherOpen(false);
+      router.push("/login");
+      return;
+    }
     if (explicitSignOutRef.current) return;
     await performSignOutNavigation({
       closeMenus: () => {
@@ -253,7 +269,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
       >
         <div className="sidebar-brand">
           <Link
-            href="/"
+            href={dashboardHref}
             className="brand-lockup"
             onClick={() => setMobileMenuOpen(false)}
           >
@@ -263,7 +279,11 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             <span className="brand-text">
               <span className="brand-name">OrganisasiKu</span>
               <span className="brand-org">
-                {runtimeMode === "local_demo" ? "Mode Demo Lokal" : "Ruang Kerja"}
+                {isPublicDemo
+                  ? "Mode Demo Publik"
+                  : runtimeMode === "local_demo"
+                    ? "Mode Demo Lokal"
+                    : "Ruang Kerja"}
               </span>
             </span>
           </Link>
@@ -326,7 +346,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               })}
               <div className="ws-menu-divider" />
               <Link
-                href="/onboarding?create=1"
+                href={resolveHref("/onboarding?create=1")}
                 className="ws-menu-action"
                 onClick={() => {
                   setSwitcherOpen(false);
@@ -343,7 +363,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         <nav className="sidebar-nav">
           <div className="nav-section-label">Menu Utama</div>
           <Link
-            href="/"
+            href={dashboardHref}
             className={`nav-link ${isDashboard ? "active" : ""}`}
             aria-current={isDashboard ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -355,7 +375,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href="/kegiatan"
+            href={kegiatanHref}
             className={`nav-link ${isKegiatanList ? "active" : ""}`}
             aria-current={isKegiatanList ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -368,7 +388,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href="/anggota"
+            href={membersHref}
             className={`nav-link ${isMembers ? "active" : ""}`}
             aria-current={isMembers ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -381,7 +401,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href="/dokumen"
+            href={documentsHref}
             className={`nav-link ${isDocuments ? "active" : ""}`}
             aria-current={isDocuments ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -393,7 +413,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href="/template"
+            href={templatesHref}
             className={`nav-link ${isTemplates ? "active" : ""}`}
             aria-current={isTemplates ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -405,7 +425,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href="/pengaturan"
+            href={settingsHref}
             className={`nav-link ${isSettings ? "active" : ""}`}
             aria-current={isSettings ? "page" : undefined}
             onClick={() => setMobileMenuOpen(false)}
@@ -422,7 +442,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 Kegiatan Aktif
               </div>
               {activeActivities.slice(0, 4).map((activity) => {
-                const href = `/kegiatan/${activity.id}`;
+                const href = resolveHref(`/kegiatan/${activity.id}`);
                 const isActive = pathname === href;
                 return (
                   <Link
@@ -454,12 +474,62 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             <div className="sidebar-demo-head">
               <span className="demo-pill-dark">
                 <span className="demo-dot" aria-hidden="true" />
-                Mode Demo Lokal
+                {isPublicDemo ? "Mode Demo Publik" : "Mode Demo Lokal"}
               </span>
             </div>
             <p className="sidebar-demo-copy">
-              Sesi &amp; ruang kerja contoh disimpan lokal di browser, terpisah dari basis data produksi.
+              {isPublicDemo
+                ? "Akses bebas tanpa login. Data simulasi hanya tersimpan di browser Anda."
+                : "Sesi & ruang kerja contoh disimpan lokal di browser, terpisah dari basis data produksi."}
             </p>
+            {isPublicDemo ? (
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 6,
+                }}
+              >
+                <button
+                  type="button"
+                  className="sidebar-reset-btn"
+                  style={
+                    activeWorkspace.canManageSettings
+                      ? {
+                          backgroundColor: "rgba(242, 247, 244, 0.16)",
+                          color: "#ffffff",
+                          borderColor: "rgba(242, 247, 244, 0.35)",
+                        }
+                      : undefined
+                  }
+                  onClick={() => {
+                    signInDemoQuick("admin");
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span>Admin</span>
+                </button>
+                <button
+                  type="button"
+                  className="sidebar-reset-btn"
+                  style={
+                    !activeWorkspace.canManageSettings
+                      ? {
+                          backgroundColor: "rgba(242, 247, 244, 0.16)",
+                          color: "#ffffff",
+                          borderColor: "rgba(242, 247, 244, 0.35)",
+                        }
+                      : undefined
+                  }
+                  onClick={() => {
+                    signInDemoQuick("member");
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span>Anggota</span>
+                </button>
+              </div>
+            ) : null}
             <button
               type="button"
               className="sidebar-reset-btn"
@@ -491,8 +561,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             type="button"
             className="sidebar-logout-btn"
             onClick={() => void handleSignOut()}
-            aria-label="Keluar dari akun"
-            title="Keluar"
+            aria-label={isPublicDemo ? "Buka halaman masuk akun asli" : "Keluar dari akun"}
+            title={isPublicDemo ? "Masuk ke Akun Asli" : "Keluar"}
           >
             <LogOutIcon size={15} />
           </button>
@@ -525,8 +595,15 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               >
                 <span className="demo-dot" aria-hidden="true" />
                 <span>Mode Demo</span>
-                <span className="demo-indicator-text-full">· Data Lokal</span>
+                <span className="demo-indicator-text-full">
+                  {isPublicDemo ? "· Tanpa Login" : "· Data Lokal"}
+                </span>
               </span>
+            ) : null}
+            {isPublicDemo ? (
+              <Link href="/login" className="btn btn-secondary btn-sm">
+                Masuk / Daftar
+              </Link>
             ) : null}
             {actions}
           </div>

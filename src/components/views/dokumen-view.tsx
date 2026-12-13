@@ -58,11 +58,13 @@ function visibilityBadgeClass(visibility: DocumentVisibility): string {
 export default function DokumenView() {
   const {
     runtimeMode,
+    resolveHref,
     activeWorkspace,
     data,
     prodActivities,
     reloadActivities,
     canCreateActivity,
+    addDocumentLink,
   } = useDemoWorkspace();
 
   const isProduction = runtimeMode === "production_auth";
@@ -151,7 +153,7 @@ export default function DokumenView() {
     if (isProduction) {
       return loadedWorkspaceId === activeWorkspaceId ? prodDocs : [];
     }
-    return data.activities.flatMap((act) =>
+    const demoDocs = data.activities.flatMap((act) =>
       act.documents.map((doc) => ({
         id: doc.id,
         workspaceId: activeWorkspace?.id ?? "demo",
@@ -162,12 +164,11 @@ export default function DokumenView() {
         title: doc.title,
         category: doc.category.toLowerCase() as DocumentCategory,
         externalUrl: doc.url,
-        visibility:
-          doc.visibility === "Internal Organisasi"
-            ? "internal_only"
-            : doc.visibility === "Pengurus & Koordinator"
-              ? "admin_only"
-              : "all_committee",
+        visibility: (doc.visibility === "Internal Organisasi"
+          ? "internal_only"
+          : doc.visibility === "Pengurus & Koordinator"
+            ? "admin_only"
+            : "all_committee") as DocumentVisibility,
         notes: "",
         canEdit: false,
         canDelete: false,
@@ -177,7 +178,18 @@ export default function DokumenView() {
         updatedAt: `${doc.updatedAt}T00:00:00.000Z`,
       }))
     );
-  }, [isProduction, loadedWorkspaceId, activeWorkspaceId, prodDocs, data.activities, activeWorkspace?.id]);
+    return canCreateActivity
+      ? demoDocs
+      : demoDocs.filter((doc) => doc.visibility !== "admin_only");
+  }, [
+    isProduction,
+    loadedWorkspaceId,
+    activeWorkspaceId,
+    prodDocs,
+    data.activities,
+    activeWorkspace?.id,
+    canCreateActivity,
+  ]);
 
   const filteredDocuments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -218,7 +230,7 @@ export default function DokumenView() {
 
   const handleCreateDocument = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isProduction || !activeWorkspace || formSubmitting) return;
+    if (!activeWorkspace || formSubmitting) return;
 
     if (!effectiveFormActivityId) {
       setFormError("Buat minimal satu kegiatan aktif sebelum menambahkan tautan dokumen.");
@@ -232,6 +244,38 @@ export default function DokumenView() {
       setFormError(
         "Masukkan tautan eksternal yang valid (diawali https:// atau http://)."
       );
+      return;
+    }
+
+    if (!isProduction) {
+      const demoCategoryMap: Record<
+        DocumentCategory,
+        "Proposal" | "Surat" | "Notulen" | "LPJ"
+      > = {
+        proposal: "Proposal",
+        surat: "Surat",
+        notulen: "Notulen",
+        lpj: "LPJ",
+      };
+      const demoVisibilityMap: Record<
+        DocumentVisibility,
+        "Seluruh Panitia" | "Internal Organisasi" | "Pengurus & Koordinator"
+      > = {
+        all_committee: "Seluruh Panitia",
+        internal_only: "Internal Organisasi",
+        admin_only: "Pengurus & Koordinator",
+      };
+      addDocumentLink(effectiveFormActivityId, {
+        title: formTitle.trim(),
+        category: demoCategoryMap[formCategory],
+        url: formUrl.trim(),
+        visibility: demoVisibilityMap[formVisibility],
+      });
+      setFormTitle("");
+      setFormUrl("");
+      setFormNotes("");
+      setShowAddForm(false);
+      setFormError(null);
       return;
     }
 
@@ -298,7 +342,7 @@ export default function DokumenView() {
           : "Tautan dokumen administrasi ruang kerja"
       }
       actions={
-        isProduction && canCreateActivity ? (
+        canCreateActivity ? (
           <button
             type="button"
             className="btn btn-primary"
@@ -319,18 +363,18 @@ export default function DokumenView() {
         ) : undefined
       }
     >
-      {isProduction && !canCreateActivity ? (
+      {!canCreateActivity ? (
         <div className="detail-banner" role="status">
           <LockIcon size={16} style={{ flexShrink: 0 }} />
           <span>
             Anda melihat tautan dokumen yang diizinkan untuk peran{" "}
             <strong>Anggota Internal</strong> (dokumen khusus admin otomatis
-            disembunyikan oleh server).
+            disembunyikan).
           </span>
         </div>
       ) : null}
 
-      {isProduction && showAddForm && canCreateActivity ? (
+      {showAddForm && canCreateActivity ? (
         <section className="panel" aria-label="Tambah tautan dokumen baru">
           <div className="panel-header">
             <div>
@@ -636,7 +680,7 @@ export default function DokumenView() {
                   </div>
                   <div className="deadline-meta tabular-nums">
                     <Link
-                      href={`/kegiatan/${doc.activityId}`}
+                      href={resolveHref(`/kegiatan/${doc.activityId}`)}
                       style={{
                         color: "var(--accent-forest)",
                         fontWeight: 550,

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AppShell } from "@/components/app-shell";
+import { useDemoWorkspace } from "@/components/demo-provider";
 import { CheckIcon, CopyIcon, FileTextIcon } from "@/components/icons";
 import {
   DOCUMENT_CATEGORY_LABELS,
@@ -25,6 +26,7 @@ function categoryBadgeClass(category: DocumentCategory): string {
 }
 
 export default function TemplateView() {
+  const { resolveHref } = useDemoWorkspace();
   const [categoryFilter, setCategoryFilter] = useState<"all" | DocumentCategory>(
     "all"
   );
@@ -84,7 +86,7 @@ export default function TemplateView() {
       title="Template Administrasi"
       subtitle="Pustaka kerangka teks & checklist administrasi organisasi mahasiswa Indonesia"
       actions={
-        <Link href="/dokumen" className="btn btn-secondary">
+        <Link href={resolveHref("/dokumen")} className="btn btn-secondary">
           <span>Buka Cloud Document</span>
         </Link>
       }

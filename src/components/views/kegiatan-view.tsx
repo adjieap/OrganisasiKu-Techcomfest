@@ -53,6 +53,7 @@ function KegiatanContent() {
 
   const {
     runtimeMode,
+    resolveHref,
     data,
     activitiesLoading,
     activitiesError,
@@ -311,7 +312,7 @@ function KegiatanContent() {
               const canEdit =
                 runtimeMode === "production_auth"
                   ? Boolean(prodMeta?.canEdit) && !isArchived
-                  : !isArchived;
+                  : canCreateActivity && !isArchived;
               const canArchive =
                 runtimeMode === "production_auth"
                   ? Boolean(prodMeta?.canArchive) && !isArchived
@@ -321,7 +322,7 @@ function KegiatanContent() {
                 <div key={activity.id} className="activity-row manage">
                   <div className="activity-main">
                     <div className="activity-title-line">
-                      <Link href={`/kegiatan/${activity.id}`} className="activity-link">
+                      <Link href={resolveHref(`/kegiatan/${activity.id}`)} className="activity-link">
                         {activity.title}
                       </Link>
                       <ActivityStatusBadge status={activity.status} />
@@ -355,7 +356,7 @@ function KegiatanContent() {
 
                   <div className="row-actions">
                     <Link
-                      href={`/kegiatan/${activity.id}`}
+                      href={resolveHref(`/kegiatan/${activity.id}`)}
                       className="btn btn-secondary btn-sm"
                     >
                       Detail

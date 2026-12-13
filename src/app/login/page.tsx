@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useAppSession } from "@/components/demo-provider";
-import { AlertIcon, BrandMarkIcon } from "@/components/icons";
+import { AlertIcon, ArrowRightIcon, BrandMarkIcon } from "@/components/icons";
 import { sanitizeRedirectPath } from "@/lib/auth/safe-redirect";
 
 function LoginPageContent() {
@@ -203,33 +203,43 @@ function LoginPageContent() {
             </button>
           </form>
 
-          {runtimeMode === "local_demo" ? (
-            <div className="demo-callout" aria-label="Akses cepat mode demo lokal">
-              <div>
-                <strong>Mode Demo Lokal Aktif</strong> — Database Neon belum
-                terhubung. Gunakan akun simulasi di bawah atau daftar akun baru
-                untuk menguji alur onboarding ruang kerja.
-              </div>
-              <div className="demo-callout-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ width: "100%", justifyContent: "center" }}
-                  onClick={() => signInDemoQuick("admin")}
-                >
-                  Masuk Demo: Nadia Kusuma (Admin · 2 Ruang Kerja)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ width: "100%", justifyContent: "center" }}
-                  onClick={() => signInDemoQuick("member")}
-                >
-                  Masuk Demo: Ilham Ramadhan (Anggota Internal)
-                </button>
-              </div>
+          <div className="demo-callout" aria-label="Akses mode demo publik tanpa login">
+            <div>
+              <strong>Coba Tanpa Login</strong> — Jelajahi seluruh fitur
+              OrganisasiKu langsung dengan data simulasi HMIF &amp; Panitia
+              Independen di browser Anda, tanpa perlu membuat akun.
             </div>
-          ) : null}
+            <div className="demo-callout-actions">
+              <Link
+                href="/demo"
+                className="btn btn-secondary"
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                <span>Buka Mode Demo Tanpa Login</span>
+                <ArrowRightIcon size={15} />
+              </Link>
+              {runtimeMode === "local_demo" ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() => signInDemoQuick("admin")}
+                  >
+                    Masuk Demo Lokal: Nadia Kusuma (Admin · 2 Ruang Kerja)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    onClick={() => signInDemoQuick("member")}
+                  >
+                    Masuk Demo Lokal: Ilham Ramadhan (Anggota Internal)
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
 
           <div className="auth-footer-link">
             Belum memiliki akun?{" "}
