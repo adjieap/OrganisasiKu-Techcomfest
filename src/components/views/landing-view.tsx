@@ -556,7 +556,7 @@ export default function LandingView({
           >
             <span className="lp-brand-top">
               <span className="lp-brand-emblem" aria-hidden="true">
-                <BrandMarkIcon size={16} />
+                <BrandMarkIcon size={30} />
               </span>
               <span className="lp-brand-wordmark">OrganisasiKu</span>
             </span>

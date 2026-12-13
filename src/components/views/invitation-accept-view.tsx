@@ -147,7 +147,7 @@ export default function InvitationAcceptView({
       <main className="invite-accept-card" aria-labelledby="invite-page-title">
         <div className="brand-lockup">
           <span className="brand-mark">
-            <BrandMarkIcon size={17} />
+            <BrandMarkIcon size={24} />
           </span>
           <span className="brand-text">
             <span className="brand-name">OrganisasiKu</span>

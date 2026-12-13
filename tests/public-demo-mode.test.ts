@@ -77,6 +77,17 @@ describe("Public No-Login Demo Mode (/demo/*)", () => {
     expect(layoutSource).toContain('runtimeMode: "local_demo"');
     expect(layoutSource).toContain('routeBase="/demo"');
     expect(layoutSource).toContain("autoSignInDemo");
+
+    const appShellSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/app-shell.tsx"),
+      "utf8"
+    );
+    const onboardingSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/views/onboarding-view.tsx"),
+      "utf8"
+    );
+    expect(appShellSource).toMatch(/if\s*\(isPublicDemo\)\s*\{[\s\S]*?router\.push\("\/landing"\)/);
+    expect(onboardingSource).toMatch(/if\s*\(isPublicDemo\)\s*\{[\s\S]*?router\.push\("\/landing"\)/);
   });
 
   it("preserves fail-closed production authentication boundaries on protected routes", async () => {

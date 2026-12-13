@@ -1,6 +1,13 @@
-import type { SVGProps } from "react";
+import Image from "next/image";
+import type { CSSProperties, SVGProps } from "react";
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+
+interface BrandMarkProps {
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}
 
 function baseProps(size: number, props: IconProps) {
   return {
@@ -17,14 +24,29 @@ function baseProps(size: number, props: IconProps) {
   };
 }
 
-export function BrandMarkIcon({ size = 18, ...props }: IconProps) {
+export function BrandMarkIcon({
+  size = 24,
+  className,
+  style,
+}: BrandMarkProps) {
   return (
-    <svg {...baseProps(size, props)}>
-      <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
-      <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
-      <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
-      <path d="M17 13.5v7M13.5 17h7" />
-    </svg>
+    <Image
+      src="/logo-organisasiku.png"
+      alt=""
+      width={size}
+      height={size}
+      priority
+      unoptimized
+      aria-hidden="true"
+      className={className}
+      style={{
+        width: size,
+        height: size,
+        objectFit: "contain",
+        display: "block",
+        ...style,
+      }}
+    />
   );
 }
 

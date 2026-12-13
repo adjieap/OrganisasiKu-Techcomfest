@@ -95,14 +95,13 @@
 }
 
 .lp-brand-emblem {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background-color: var(--lp-forest);
-  color: var(--lp-sand);
+  width: 32px;
+  height: 32px;
+  background-color: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .lp-brand-wordmark {

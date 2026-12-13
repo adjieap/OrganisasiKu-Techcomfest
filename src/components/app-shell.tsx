@@ -190,7 +190,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         <div className="gate-card" role="status" aria-live="polite">
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span className="brand-mark">
-              <BrandMarkIcon size={16} />
+              <BrandMarkIcon size={24} />
             </span>
             <span style={{ fontWeight: 650, fontSize: "0.9375rem" }}>OrganisasiKu</span>
           </div>
@@ -238,7 +238,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     if (isPublicDemo) {
       setMobileMenuOpen(false);
       setSwitcherOpen(false);
-      router.push("/login");
+      router.push("/landing");
       return;
     }
     if (explicitSignOutRef.current) return;
@@ -274,7 +274,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             onClick={() => setMobileMenuOpen(false)}
           >
             <span className="brand-mark">
-              <BrandMarkIcon size={17} />
+              <BrandMarkIcon size={24} />
             </span>
             <span className="brand-text">
               <span className="brand-name">OrganisasiKu</span>
@@ -561,8 +561,16 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             type="button"
             className="sidebar-logout-btn"
             onClick={() => void handleSignOut()}
-            aria-label={isPublicDemo ? "Buka halaman masuk akun asli" : "Keluar dari akun"}
-            title={isPublicDemo ? "Masuk ke Akun Asli" : "Keluar"}
+            aria-label={
+              isPublicDemo
+                ? "Keluar dari Mode Demo ke Landing Page"
+                : "Keluar dari akun"
+            }
+            title={
+              isPublicDemo
+                ? "Keluar Mode Demo (Kembali ke Beranda)"
+                : "Keluar"
+            }
           >
             <LogOutIcon size={15} />
           </button>

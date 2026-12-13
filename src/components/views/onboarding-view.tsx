@@ -153,7 +153,7 @@ function OnboardingPageContent() {
 
   const handleSignOut = async () => {
     if (isPublicDemo) {
-      router.push("/login");
+      router.push("/landing");
       return;
     }
     await executeOnboardingSignOut({
@@ -168,7 +168,7 @@ function OnboardingPageContent() {
       <header className="onboarding-header">
         <div className="brand-lockup">
           <span className="brand-mark">
-            <BrandMarkIcon size={17} />
+            <BrandMarkIcon size={24} />
           </span>
           <span className="brand-text">
             <span className="brand-name" style={{ color: "var(--ink-primary)" }}>

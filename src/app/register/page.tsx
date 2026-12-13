@@ -77,7 +77,7 @@ function RegisterPageContent() {
         <div>
           <div className="brand-lockup" style={{ marginBottom: 36 }}>
             <span className="brand-mark">
-              <BrandMarkIcon size={17} />
+              <BrandMarkIcon size={24} />
             </span>
             <span className="brand-text">
               <span className="brand-name">OrganisasiKu</span>
