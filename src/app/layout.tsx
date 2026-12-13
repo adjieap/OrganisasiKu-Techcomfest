@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Bricolage_Grotesque } from "next/font/google";
 import type { ReactNode } from "react";
 import { DemoProvider, type InitialServerBootstrap } from "@/components/demo-provider";
 import { getServerSession } from "@/lib/auth/session";
@@ -6,6 +7,13 @@ import { resolveAppRuntimeMode } from "@/lib/env/runtime-mode";
 import { logServerError } from "@/lib/logging/logger";
 import { listUserWorkspaces } from "@/server/services/workspace.service";
 import "./globals.css";
+
+const bricolageDisplay = Bricolage_Grotesque({
+  subsets: ["latin"],
+  weight: ["600", "700", "800"],
+  variable: "--font-display",
+  display: "swap",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -76,7 +84,7 @@ export default async function RootLayout({
   const initialBootstrap = await loadInitialBootstrap();
 
   return (
-    <html lang="id">
+    <html lang="id" className={bricolageDisplay.variable}>
       <body>
         <DemoProvider initialBootstrap={initialBootstrap}>
           {children}
