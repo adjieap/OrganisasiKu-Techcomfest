@@ -15,8 +15,10 @@ import { ConfigurationError } from "@/lib/errors/app-error";
 import {
   ACTIVITY_STATUSES,
   EDITABLE_ACTIVITY_STATUSES,
+  INVITATION_STATUSES,
   isActivityStatus,
   isEditableActivityStatus,
+  isInvitationStatus,
 } from "@/types/domain";
 
 const TEST_NEON_URL_A =
@@ -100,6 +102,16 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(getTableName(schema.workspace)).toBe("workspace");
     expect(getTableName(schema.workspaceMember)).toBe("workspace_member");
     expect(getTableName(schema.activity)).toBe("activity");
+    expect(getTableName(schema.workspaceInvitation)).toBe("workspace_invitation");
+
+    expect(INVITATION_STATUSES).toEqual([
+      "pending",
+      "accepted",
+      "revoked",
+      "expired",
+    ]);
+    expect(isInvitationStatus("pending")).toBe(true);
+    expect(isInvitationStatus("unknown")).toBe(false);
 
     expect(ACTIVITY_STATUSES).toEqual([
       "planned",
@@ -122,10 +134,11 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
       .readdirSync(drizzleDir)
       .filter((file) => file.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(3);
+    expect(sqlFiles).toHaveLength(4);
     expect(sqlFiles[0]).toMatch(/^0000_.*\.sql$/);
     expect(sqlFiles[1]).toMatch(/^0001_.*\.sql$/);
     expect(sqlFiles[2]).toMatch(/^0002_.*\.sql$/);
+    expect(sqlFiles[3]).toMatch(/^0003_.*\.sql$/);
 
     const authMigrationSql = fs.readFileSync(
       path.join(drizzleDir, sqlFiles[0]!),
@@ -188,5 +201,36 @@ describe("Database foundation (Neon Serverless Pool + Drizzle)", () => {
     expect(activityMigrationSql).toContain('CREATE INDEX "activity_workspace_period_idx"');
     expect(activityMigrationSql).toContain('CREATE INDEX "activity_workspace_created_at_idx"');
     expect(activityMigrationSql).toContain('CREATE INDEX "activity_created_by_idx"');
+
+    const invitationMigrationSql = fs.readFileSync(
+      path.join(drizzleDir, sqlFiles[3]!),
+      "utf8"
+    );
+    expect(invitationMigrationSql).toContain(
+      `CREATE TYPE "public"."workspace_invitation_status" AS ENUM('pending', 'accepted', 'revoked', 'expired')`
+    );
+    expect(invitationMigrationSql).toContain('CREATE TABLE "workspace_invitation"');
+    expect(invitationMigrationSql).toContain('"role" "workspace_role" NOT NULL');
+    expect(invitationMigrationSql).toContain(
+      'CONSTRAINT "workspace_invitation_token_hash_unique" UNIQUE("token_hash")'
+    );
+    expect(invitationMigrationSql).toContain(
+      'CONSTRAINT "workspace_invitation_email_check"'
+    );
+    expect(invitationMigrationSql).toContain(
+      'CONSTRAINT "workspace_invitation_status_consistency_check"'
+    );
+    expect(invitationMigrationSql).toContain(
+      'CREATE UNIQUE INDEX "workspace_invitation_pending_workspace_email_uidx"'
+    );
+    expect(invitationMigrationSql).toContain(
+      'FOREIGN KEY ("workspace_id") REFERENCES "public"."workspace"("id") ON DELETE cascade'
+    );
+    expect(invitationMigrationSql).toContain(
+      'FOREIGN KEY ("invited_by_user_id") REFERENCES "public"."user"("id") ON DELETE restrict'
+    );
+    expect(invitationMigrationSql).toContain(
+      'FOREIGN KEY ("accepted_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null'
+    );
   });
 });

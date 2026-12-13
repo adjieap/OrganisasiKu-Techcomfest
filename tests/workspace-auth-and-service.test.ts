@@ -54,6 +54,7 @@ const SAMPLE_WORKSPACE_DTO: WorkspaceSummaryDTO = {
   activePeriod: "2026/2027",
   role: "admin_ketua_organisasi",
   canManageSettings: true,
+  activeMemberCount: 1,
   createdByUserId: ACTOR_A.userId,
   creatorName: ACTOR_A.name,
   createdAt: "2026-05-15T00:00:00.000Z",

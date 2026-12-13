@@ -22,6 +22,13 @@
       "when": 1797107130522,
       "tag": "0002_medical_raider",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797134393340,
+      "tag": "0003_abnormal_sister_grimm",
+      "breakpoints": true
     }
   ]
 }

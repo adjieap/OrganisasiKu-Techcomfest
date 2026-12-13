@@ -29,6 +29,7 @@ import {
 export default function DashboardPage() {
   const {
     runtimeMode,
+    activeWorkspace,
     data,
     activitiesLoading,
     activitiesError,
@@ -87,13 +88,22 @@ export default function DashboardPage() {
           <span className="kpi-label">Total Anggota</span>
           <div className="kpi-value-row">
             <span className="kpi-value">
-              {runtimeMode === "production_auth" ? "—" : metrics.totalMembers}
+              {runtimeMode === "production_auth"
+                ? (activeWorkspace?.activeMemberCount ?? 0)
+                : metrics.totalMembers}
             </span>
           </div>
           <span className="kpi-meta">
-            {runtimeMode === "production_auth"
-              ? "Rekap anggota tersedia pada milestone Manajemen Anggota"
-              : `${metrics.internalMembers} internal · ${metrics.externalMembers} panitia eksternal`}
+            {runtimeMode === "production_auth" ? (
+              <Link
+                href="/anggota"
+                style={{ color: "var(--accent-forest)", textDecoration: "none", fontWeight: 550 }}
+              >
+                Anggota aktif ruang kerja →
+              </Link>
+            ) : (
+              `${metrics.internalMembers} internal · ${metrics.externalMembers} panitia eksternal`
+            )}
           </span>
         </div>
 

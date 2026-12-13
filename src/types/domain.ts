@@ -41,6 +41,20 @@ export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
 export const MEMBERSHIP_STATUSES = ["active", "inactive", "revoked"] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 
+export const INVITATION_STATUSES = [
+  "pending",
+  "accepted",
+  "revoked",
+  "expired",
+] as const;
+export type InvitationStatus = (typeof INVITATION_STATUSES)[number];
+
+const INVITATION_STATUS_SET: ReadonlySet<string> = new Set(INVITATION_STATUSES);
+
+export function isInvitationStatus(value: unknown): value is InvitationStatus {
+  return typeof value === "string" && INVITATION_STATUS_SET.has(value);
+}
+
 /**
  * Canonical activity (`Program Kerja / Kegiatan`) lifecycle statuses.
  * `archived` is irreversible and read-only; `archived_at` is the authoritative

@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { withTransaction, type DatabaseClient } from "@/lib/db";
 import { user } from "@/lib/db/auth-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
@@ -54,6 +54,7 @@ export async function listWorkspacesForActor(
       description: workspace.description,
       activePeriod: workspace.activePeriod,
       role: workspaceMember.role,
+      activeMemberCount: sql<number>`(SELECT count(*)::int FROM "workspace_member" wm WHERE wm."workspace_id" = ${workspace.id} AND wm."status" = 'active')`,
       createdByUserId: workspace.createdByUserId,
       creatorName: user.name,
       createdAt: workspace.createdAt,
@@ -101,6 +102,7 @@ export async function listWorkspacesForActor(
       activePeriod: row.activePeriod,
       role: row.role,
       canManageSettings: canUpdateWorkspaceSettings(row.role, row.mode),
+      activeMemberCount: Number(row.activeMemberCount ?? 1),
       createdByUserId: row.createdByUserId,
       creatorName: row.creatorName,
       createdAt: row.createdAt.toISOString(),
@@ -162,6 +164,7 @@ export async function createWorkspaceWithInitialMember(
       activePeriod: created.activePeriod,
       role: initialRole,
       canManageSettings: canUpdateWorkspaceSettings(initialRole, created.mode),
+      activeMemberCount: 1,
       createdByUserId: created.createdByUserId,
       creatorName: actor.name,
       createdAt: created.createdAt.toISOString(),
@@ -193,6 +196,7 @@ export async function getWorkspaceByAuthorizedContext(
       mode: workspace.mode,
       description: workspace.description,
       activePeriod: workspace.activePeriod,
+      activeMemberCount: sql<number>`(SELECT count(*)::int FROM "workspace_member" wm WHERE wm."workspace_id" = ${workspace.id} AND wm."status" = 'active')`,
       createdByUserId: workspace.createdByUserId,
       creatorName: user.name,
       createdAt: workspace.createdAt,
@@ -217,6 +221,7 @@ export async function getWorkspaceByAuthorizedContext(
     activePeriod: row.activePeriod,
     role: ctx.auth.role,
     canManageSettings: ctx.auth.canManageSettings,
+    activeMemberCount: Number(row.activeMemberCount ?? 1),
     createdByUserId: row.createdByUserId,
     creatorName: row.creatorName,
     createdAt: row.createdAt.toISOString(),
@@ -260,7 +265,7 @@ export async function updateWorkspaceSettingsByAuthorizedContext(
         name: input.name,
         description: input.description,
         activePeriod: input.activePeriod,
-        updatedAt: new Date(),
+        updatedAt: sql`now()`,
       })
       .where(eq(workspace.id, ctx.auth.workspaceId))
       .returning();
@@ -275,6 +280,18 @@ export async function updateWorkspaceSettingsByAuthorizedContext(
       .where(eq(user.id, updated.createdByUserId))
       .limit(1);
 
+    const [countRow] = await tx
+      .select({
+        activeMemberCount: sql<number>`count(*)::int`,
+      })
+      .from(workspaceMember)
+      .where(
+        and(
+          eq(workspaceMember.workspaceId, updated.id),
+          eq(workspaceMember.status, "active")
+        )
+      );
+
     return {
       id: updated.id,
       name: updated.name,
@@ -284,6 +301,7 @@ export async function updateWorkspaceSettingsByAuthorizedContext(
       activePeriod: updated.activePeriod,
       role: ctx.auth.role,
       canManageSettings: true,
+      activeMemberCount: Number(countRow?.activeMemberCount ?? 1),
       createdByUserId: updated.createdByUserId,
       creatorName: creator?.name ?? ctx.auth.actor.name,
       createdAt: updated.createdAt.toISOString(),

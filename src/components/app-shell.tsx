@@ -21,6 +21,7 @@ import {
   PlusIcon,
   RefreshIcon,
   SettingsIcon,
+  UsersIcon,
 } from "./icons";
 
 interface AppShellProps {
@@ -205,6 +206,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
 
   const isDashboard = pathname === "/";
   const isKegiatanList = pathname === "/kegiatan";
+  const isMembers = pathname === "/anggota";
   const isSettings = pathname === "/pengaturan";
 
   const handleWorkspaceSwitch = (targetId: string) => {
@@ -359,6 +361,19 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               <span>Program &amp; Kegiatan</span>
             </span>
             <span className="nav-count">{totalActivitiesCount}</span>
+          </Link>
+
+          <Link
+            href="/anggota"
+            className={`nav-link ${isMembers ? "active" : ""}`}
+            aria-current={isMembers ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <UsersIcon size={16} />
+              <span>Anggota &amp; Peran</span>
+            </span>
+            <span className="nav-count">{activeWorkspace.activeMemberCount}</span>
           </Link>
 
           <Link

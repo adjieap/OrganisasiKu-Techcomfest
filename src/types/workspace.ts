@@ -13,6 +13,7 @@ export interface WorkspaceSummaryDTO {
   readonly activePeriod: string | null;
   readonly role: WorkspaceRole;
   readonly canManageSettings: boolean;
+  readonly activeMemberCount: number;
   readonly createdByUserId: string;
   readonly creatorName: string;
   readonly createdAt: string;

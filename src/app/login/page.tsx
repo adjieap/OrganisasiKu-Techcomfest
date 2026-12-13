@@ -29,7 +29,9 @@ function LoginPageContent() {
 
   useEffect(() => {
     if (sessionStatus === "authenticated") {
-      if (workspaces.length === 0) {
+      if (nextPath.startsWith("/undangan/")) {
+        router.replace(nextPath);
+      } else if (workspaces.length === 0) {
         router.replace("/onboarding");
       } else {
         router.replace(nextPath);

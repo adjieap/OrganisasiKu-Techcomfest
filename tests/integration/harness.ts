@@ -14,6 +14,7 @@ import {
 } from "@/lib/db";
 import { activity } from "@/lib/db/activity-schema";
 import { user } from "@/lib/db/auth-schema";
+import { workspaceInvitation } from "@/lib/db/invitation-schema";
 import { workspace, workspaceMember } from "@/lib/db/workspace-schema";
 import { parseAuthEnv, parseDatabaseEnv, type AuthEnv } from "@/lib/env";
 
@@ -157,6 +158,7 @@ export function loadAndAssertLiveIntegrationEnv(
 export class TestOwnershipTracker {
   public readonly runId: string;
   private sequence = 0;
+  private readonly ownedInvitationIds = new Set<string>();
   private readonly ownedActivityIds = new Set<string>();
   private readonly ownedMembershipIds = new Set<string>();
   private readonly ownedWorkspaceIds = new Set<string>();
@@ -205,6 +207,13 @@ export class TestOwnershipTracker {
     return id;
   }
 
+  public trackInvitation(invitationId: string): string {
+    const id = invitationId.trim();
+    if (!id) throw new Error("Cannot track empty invitation ID.");
+    this.ownedInvitationIds.add(id);
+    return id;
+  }
+
   public trackActivity(activityId: string): string {
     const id = activityId.trim();
     if (!id) throw new Error("Cannot track empty activity ID.");
@@ -213,12 +222,14 @@ export class TestOwnershipTracker {
   }
 
   public getTrackedCounts(): {
+    invitations: number;
     activities: number;
     memberships: number;
     workspaces: number;
     users: number;
   } {
     return {
+      invitations: this.ownedInvitationIds.size,
       activities: this.ownedActivityIds.size,
       memberships: this.ownedMembershipIds.size,
       workspaces: this.ownedWorkspaceIds.size,
@@ -228,10 +239,28 @@ export class TestOwnershipTracker {
 
   public async cleanup(): Promise<void> {
     const errors: Error[] = [];
+    const invitationIds = Array.from(this.ownedInvitationIds);
     const activityIds = Array.from(this.ownedActivityIds);
     const membershipIds = Array.from(this.ownedMembershipIds);
     const workspaceIds = Array.from(this.ownedWorkspaceIds);
     const userIds = Array.from(this.ownedUserIds);
+
+    // 0. Delete explicitly tracked invitations FIRST (`invited_by_user_id` uses ON DELETE RESTRICT).
+    if (invitationIds.length > 0) {
+      try {
+        await this.db
+          .delete(workspaceInvitation)
+          .where(inArray(workspaceInvitation.id, invitationIds));
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup failed deleting tracked workspace_invitation rows (${invitationIds.join(", ")}): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
 
     // 1. Delete explicitly tracked activities FIRST (`activity.created_by_user_id` uses ON DELETE RESTRICT).
     if (activityIds.length > 0) {
@@ -299,8 +328,38 @@ export class TestOwnershipTracker {
       }
     }
 
-    // 5. Verify absence across all four tables; remove ONLY verified-absent IDs
+    // 5. Verify absence across all five tables; remove ONLY verified-absent IDs
     //    so any remaining or unverified IDs stay tracked for retry in dispose().
+    if (invitationIds.length > 0) {
+      try {
+        const remaining = await this.db
+          .select({ id: workspaceInvitation.id })
+          .from(workspaceInvitation)
+          .where(inArray(workspaceInvitation.id, invitationIds));
+        const surviving = new Set(remaining.map((r) => r.id));
+        for (const id of invitationIds) {
+          if (!surviving.has(id)) {
+            this.ownedInvitationIds.delete(id);
+          }
+        }
+        if (surviving.size > 0) {
+          errors.push(
+            new Error(
+              `Cleanup verification failed: ${surviving.size} tracked workspace_invitation row(s) still exist (${Array.from(surviving).join(", ")}).`
+            )
+          );
+        }
+      } catch (err) {
+        errors.push(
+          new Error(
+            `Cleanup verification query failed for workspace_invitation: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        );
+      }
+    }
+
     if (activityIds.length > 0) {
       try {
         const remaining = await this.db

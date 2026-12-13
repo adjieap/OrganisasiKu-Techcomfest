@@ -1276,6 +1276,7 @@ describe("Live Neon Integration — Activity Management", () => {
       );
 
       expect(live.tracker.getTrackedCounts()).toEqual({
+        invitations: 0,
         activities: 1,
         memberships: 1,
         workspaces: 1,
@@ -1285,6 +1286,7 @@ describe("Live Neon Integration — Activity Management", () => {
       await live.tracker.cleanup();
 
       expect(live.tracker.getTrackedCounts()).toEqual({
+        invitations: 0,
         activities: 0,
         memberships: 0,
         workspaces: 0,

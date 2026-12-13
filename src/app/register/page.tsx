@@ -24,7 +24,9 @@ function RegisterPageContent() {
 
   useEffect(() => {
     if (sessionStatus === "authenticated") {
-      if (workspaces.length === 0) {
+      if (nextPath.startsWith("/undangan/")) {
+        router.replace(nextPath);
+      } else if (workspaces.length === 0) {
         router.replace("/onboarding");
       } else {
         router.replace(nextPath);
@@ -228,7 +230,16 @@ function RegisterPageContent() {
           </form>
 
           <div className="auth-footer-link">
-            Sudah memiliki akun? <Link href="/login">Masuk di sini</Link>
+            Sudah memiliki akun?{" "}
+            <Link
+              href={
+                nextPath !== "/"
+                  ? `/login?next=${encodeURIComponent(nextPath)}`
+                  : "/login"
+              }
+            >
+              Masuk di sini
+            </Link>
           </div>
         </div>
       </main>
