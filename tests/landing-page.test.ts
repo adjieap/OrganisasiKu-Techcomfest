@@ -33,10 +33,14 @@ describe("Public Landing Page Integrity & Product Truth", () => {
     expect(viewSource).toContain("Admin / Ketua Organisasi");
     expect(viewSource).toContain("Ketua Panitia Independen");
 
-    // Must not fabricate discounts, unvalidated pricing tiers, or excluded MVP features
+    // Approved 3-tier preview section (#paket) must stay transparently labeled as pilot-free
+    expect(viewSource).toContain('id="paket"');
+    expect(viewSource).toContain("Pratinjau skema paket");
+
+    // Must not fabricate discounts, fake checkout flows, or excluded MVP AI claims
     expect(viewSource).not.toMatch(/30%\s*OFF/i);
-    expect(viewSource).not.toMatch(/Rp39\.000|Rp79\.000/i);
     expect(viewSource).not.toMatch(/Smart AI-Assistant/i);
+    expect(viewSource).not.toMatch(/checkout|midtrans|stripe/i);
   });
 
   it("ships static feature demo video, poster asset, and reduced-motion-safe scroll reveal", () => {

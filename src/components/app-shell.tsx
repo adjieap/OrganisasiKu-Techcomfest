@@ -361,7 +361,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         </div>
 
         <nav className="sidebar-nav">
-          <div className="nav-section-label">Menu Utama</div>
+          <div className="nav-section-label">Operasional</div>
           <Link
             href={dashboardHref}
             className={`nav-link ${isDashboard ? "active" : ""}`}
@@ -388,19 +388,6 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
           </Link>
 
           <Link
-            href={membersHref}
-            className={`nav-link ${isMembers ? "active" : ""}`}
-            aria-current={isMembers ? "page" : undefined}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <span className="nav-link-left">
-              <UsersIcon size={16} />
-              <span>Anggota &amp; Peran</span>
-            </span>
-            <span className="nav-count">{activeWorkspace.activeMemberCount}</span>
-          </Link>
-
-          <Link
             href={documentsHref}
             className={`nav-link ${isDocuments ? "active" : ""}`}
             aria-current={isDocuments ? "page" : undefined}
@@ -422,6 +409,23 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               <FileTextIcon size={16} />
               <span>Template Administrasi</span>
             </span>
+          </Link>
+
+          <div className="nav-section-label" style={{ marginTop: 10 }}>
+            Organisasi
+          </div>
+
+          <Link
+            href={membersHref}
+            className={`nav-link ${isMembers ? "active" : ""}`}
+            aria-current={isMembers ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <UsersIcon size={16} />
+              <span>Anggota &amp; Peran</span>
+            </span>
+            <span className="nav-count">{activeWorkspace.activeMemberCount}</span>
           </Link>
 
           <Link
@@ -474,14 +478,22 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             <div className="sidebar-demo-head">
               <span className="demo-pill-dark">
                 <span className="demo-dot" aria-hidden="true" />
-                {isPublicDemo ? "Mode Demo Publik" : "Mode Demo Lokal"}
+                {isPublicDemo ? "Simulasi Demo" : "Demo Lokal"}
               </span>
+              <button
+                type="button"
+                className="sidebar-logout-btn"
+                style={{ minHeight: 26, padding: "0 7px", fontSize: "0.7rem" }}
+                onClick={() => {
+                  resetDemoData();
+                  setMobileMenuOpen(false);
+                }}
+                title="Reset Data Demo ke kondisi awal"
+              >
+                <RefreshIcon size={12} />
+                <span>Reset</span>
+              </button>
             </div>
-            <p className="sidebar-demo-copy">
-              {isPublicDemo
-                ? "Akses bebas tanpa login. Data simulasi hanya tersimpan di browser Anda."
-                : "Sesi & ruang kerja contoh disimpan lokal di browser, terpisah dari basis data produksi."}
-            </p>
             {isPublicDemo ? (
               <div
                 style={{
@@ -496,9 +508,10 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                   style={
                     activeWorkspace.canManageSettings
                       ? {
-                          backgroundColor: "rgba(242, 247, 244, 0.16)",
-                          color: "#ffffff",
-                          borderColor: "rgba(242, 247, 244, 0.35)",
+                          backgroundColor: "var(--accent-sand)",
+                          color: "var(--bg-sidebar)",
+                          borderColor: "var(--accent-sand)",
+                          fontWeight: 650,
                         }
                       : undefined
                   }
@@ -515,9 +528,10 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                   style={
                     !activeWorkspace.canManageSettings
                       ? {
-                          backgroundColor: "rgba(242, 247, 244, 0.16)",
-                          color: "#ffffff",
-                          borderColor: "rgba(242, 247, 244, 0.35)",
+                          backgroundColor: "var(--accent-sand)",
+                          color: "var(--bg-sidebar)",
+                          borderColor: "var(--accent-sand)",
+                          fontWeight: 650,
                         }
                       : undefined
                   }
@@ -529,18 +543,11 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                   <span>Anggota</span>
                 </button>
               </div>
-            ) : null}
-            <button
-              type="button"
-              className="sidebar-reset-btn"
-              onClick={() => {
-                resetDemoData();
-                setMobileMenuOpen(false);
-              }}
-            >
-              <RefreshIcon size={14} />
-              <span>Reset Data Demo</span>
-            </button>
+            ) : (
+              <p className="sidebar-demo-copy">
+                Data contoh disimpan lokal di browser Anda.
+              </p>
+            )}
           </div>
         ) : null}
 
@@ -572,7 +579,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 : "Keluar"
             }
           >
-            <LogOutIcon size={15} />
+            <LogOutIcon size={14} />
+            <span>Keluar</span>
           </button>
         </div>
       </aside>

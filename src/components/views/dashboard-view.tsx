@@ -49,9 +49,12 @@ export default function DashboardPage() {
     updateActivity,
   } = useDemoWorkspace();
   const [createOpen, setCreateOpen] = useState(false);
+  const [deadlinesReloadKey, setDeadlinesReloadKey] = useState(0);
   const [deadlinesState, setDeadlinesState] = useState<{
     workspaceId: string;
-    overview: WorkspaceDeadlinesOverviewDTO;
+    loading: boolean;
+    error: string | null;
+    overview: WorkspaceDeadlinesOverviewDTO | null;
   } | null>(null);
 
   const activeWorkspaceId =
@@ -63,14 +66,38 @@ export default function DashboardPage() {
     let active = true;
 
     async function loadDeadlines() {
+      setDeadlinesState((prev) => ({
+        workspaceId: activeWorkspaceId!,
+        loading: true,
+        error: null,
+        overview:
+          prev && prev.workspaceId === activeWorkspaceId ? prev.overview : null,
+      }));
       try {
         const overview = await apiGetWorkspaceDeadlines(activeWorkspaceId!, 6, {
           signal: controller.signal,
         });
         if (!active || controller.signal.aborted) return;
-        setDeadlinesState({ workspaceId: activeWorkspaceId!, overview });
-      } catch {
-        // Non-blocking: Dashboard still shows activities even if deadlines endpoint fails transiently
+        setDeadlinesState({
+          workspaceId: activeWorkspaceId!,
+          loading: false,
+          error: null,
+          overview,
+        });
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        setDeadlinesState((prev) => ({
+          workspaceId: activeWorkspaceId!,
+          loading: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Gagal memuat daftar tenggat tugas mendatang.",
+          overview:
+            prev && prev.workspaceId === activeWorkspaceId
+              ? prev.overview
+              : null,
+        }));
       }
     }
 
@@ -79,12 +106,15 @@ export default function DashboardPage() {
       active = false;
       controller.abort();
     };
-  }, [activeWorkspaceId, prodActivities.length]);
+  }, [activeWorkspaceId, prodActivities.length, deadlinesReloadKey]);
 
-  const prodDeadlinesOverview =
+  const scopedDeadlinesState =
     deadlinesState && deadlinesState.workspaceId === activeWorkspaceId
-      ? deadlinesState.overview
+      ? deadlinesState
       : null;
+  const prodDeadlinesOverview = scopedDeadlinesState?.overview ?? null;
+  const deadlinesLoading = Boolean(scopedDeadlinesState?.loading);
+  const deadlinesError = scopedDeadlinesState?.error ?? null;
 
   const metrics = useMemo(() => {
     const base = calculateDashboardMetrics(data, referenceDate);
@@ -147,7 +177,7 @@ export default function DashboardPage() {
         canCreateActivity ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sand"
             onClick={() => setCreateOpen(true)}
           >
             <PlusIcon size={15} />
@@ -185,9 +215,13 @@ export default function DashboardPage() {
           <div className="kpi-value-row">
             <span className="kpi-value">{metrics.activeActivitiesCount}</span>
             {metrics.activitiesNeedingAttention > 0 ? (
-              <span className="badge badge-warn">
-                {metrics.activitiesNeedingAttention} perlu perhatian
-              </span>
+              <Link
+                href={resolveHref("/kegiatan?status=active")}
+                className="badge badge-warn kpi-badge-link"
+                title="Lihat kegiatan aktif yang memiliki tugas terlambat"
+              >
+                {metrics.activitiesNeedingAttention} perlu perhatian →
+              </Link>
             ) : (
               <span className="badge badge-ok">Sesuai jadwal</span>
             )}
@@ -224,11 +258,25 @@ export default function DashboardPage() {
         <section className="panel" aria-labelledby="active-programs-heading">
           <div className="panel-header">
             <div>
-              <h2 id="active-programs-heading" className="panel-title">
-                Program Kerja &amp; Kegiatan Berjalan
-              </h2>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <h2 id="active-programs-heading" className="panel-title">
+                  Program Kerja &amp; Kegiatan Berjalan
+                </h2>
+                <details className="help-details">
+                  <summary aria-label="Penjelasan perhitungan Event Health">?</summary>
+                  <div className="help-details-card">
+                    <strong style={{ color: "var(--ink-primary)", display: "block", marginBottom: 4 }}>
+                      Cara baca Event Health
+                    </strong>
+                    Persentase dihitung dari jumlah tugas selesai dibagi seluruh tugas aktif
+                    (tugas yang dibatalkan tidak dihitung). Label{" "}
+                    <strong>Perlu Perhatian</strong> muncul otomatis jika ada tugas belum selesai
+                    yang melewati tenggat.
+                  </div>
+                </details>
+              </div>
               <p className="panel-subtitle">
-                Progres dihitung deterministik dari total tugas non-dibatalkan per kegiatan.
+                Progres dihitung otomatis dari tugas aktif yang selesai pada setiap kegiatan.
               </p>
             </div>
             <Link href={resolveHref("/kegiatan")} className="btn btn-secondary btn-sm">
@@ -253,8 +301,14 @@ export default function DashboardPage() {
               </button>
             </div>
           ) : runtimeMode === "production_auth" && activitiesLoading && displayedActivities.length === 0 ? (
-            <div className="empty-state" role="status" aria-live="polite">
-              <p className="empty-desc">Memuat daftar program kerja ruang kerja...</p>
+            <div className="skeleton-list" role="status" aria-live="polite" aria-label="Memuat daftar program kerja">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="skeleton-row">
+                  <div className="skeleton-line lg w-60" />
+                  <div className="skeleton-line w-80" />
+                  <div className="skeleton-line w-40" />
+                </div>
+              ))}
             </div>
           ) : displayedActivities.length === 0 ? (
             <div className="empty-state">
@@ -357,7 +411,31 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {deadlines.length === 0 ? (
+            {runtimeMode === "production_auth" && deadlinesError ? (
+              <div className="empty-state" role="alert">
+                <AlertIcon size={20} style={{ color: "var(--status-danger-text)" }} />
+                <h3 className="empty-title">Gagal memuat tenggat tugas</h3>
+                <p className="empty-desc">{deadlinesError}</p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ marginTop: 6 }}
+                  onClick={() => setDeadlinesReloadKey((k) => k + 1)}
+                >
+                  <RefreshIcon size={14} />
+                  <span>Muat Ulang</span>
+                </button>
+              </div>
+            ) : runtimeMode === "production_auth" && deadlinesLoading && !prodDeadlinesOverview ? (
+              <div className="skeleton-list" role="status" aria-live="polite" aria-label="Memuat tenggat tugas">
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="skeleton-row">
+                    <div className="skeleton-line w-80" />
+                    <div className="skeleton-line w-40" />
+                  </div>
+                ))}
+              </div>
+            ) : deadlines.length === 0 ? (
               <div className="empty-state">
                 <h3 className="empty-title">Tidak ada tenggat tugas aktif</h3>
                 <p className="empty-desc">
@@ -369,7 +447,11 @@ export default function DashboardPage() {
                 {deadlines.map((item) => (
                   <Link
                     key={`${item.activityId}-${item.taskId}`}
-                    href={resolveHref(`/kegiatan/${item.activityId}`)}
+                    href={resolveHref(
+                      item.isOverdue
+                        ? `/kegiatan/${item.activityId}?urgency=overdue`
+                        : `/kegiatan/${item.activityId}`
+                    )}
                     className="deadline-item"
                   >
                     <div className="deadline-body">
@@ -423,7 +505,7 @@ export default function DashboardPage() {
                   label: "Selesai",
                   count: metrics.completedActivitiesCount,
                   status: "completed",
-                  badgeClass: "badge-ok",
+                  badgeClass: "badge-completed",
                 },
                 {
                   label: "Diarsipkan (Hanya Baca)",

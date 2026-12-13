@@ -360,7 +360,7 @@ function ActivityFormDialogInner({
           </h2>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="icon-btn"
             onClick={onClose}
             disabled={submitting}
             aria-label="Tutup dialog"
@@ -391,10 +391,13 @@ function ActivityFormDialogInner({
                 onChange={(e) => setTitle(e.target.value)}
                 disabled={submitting}
                 aria-invalid={Boolean(fieldErrors.title)}
+                aria-describedby={fieldErrors.title ? "act-title-err" : undefined}
                 required
               />
               {fieldErrors.title ? (
-                <span className="field-error">{fieldErrors.title}</span>
+                <span id="act-title-err" className="field-error">
+                  {fieldErrors.title}
+                </span>
               ) : null}
             </div>
 
@@ -412,10 +415,15 @@ function ActivityFormDialogInner({
                   onChange={(e) => setChairName(e.target.value)}
                   disabled={submitting}
                   aria-invalid={Boolean(fieldErrors.chairName)}
+                  aria-describedby={
+                    fieldErrors.chairName ? "act-chair-err" : undefined
+                  }
                   required
                 />
                 {fieldErrors.chairName ? (
-                  <span className="field-error">{fieldErrors.chairName}</span>
+                  <span id="act-chair-err" className="field-error">
+                    {fieldErrors.chairName}
+                  </span>
                 ) : null}
               </div>
 
@@ -452,10 +460,15 @@ function ActivityFormDialogInner({
                   onChange={(e) => setStartDate(e.target.value)}
                   disabled={submitting}
                   aria-invalid={Boolean(fieldErrors.startDate)}
+                  aria-describedby={
+                    fieldErrors.startDate ? "act-start-err" : undefined
+                  }
                   required
                 />
                 {fieldErrors.startDate ? (
-                  <span className="field-error">{fieldErrors.startDate}</span>
+                  <span id="act-start-err" className="field-error">
+                    {fieldErrors.startDate}
+                  </span>
                 ) : null}
               </div>
 
@@ -471,10 +484,15 @@ function ActivityFormDialogInner({
                   onChange={(e) => setEndDate(e.target.value)}
                   disabled={submitting}
                   aria-invalid={Boolean(fieldErrors.endDate)}
+                  aria-describedby={
+                    fieldErrors.endDate ? "act-end-err" : undefined
+                  }
                   required
                 />
                 {fieldErrors.endDate ? (
-                  <span className="field-error">{fieldErrors.endDate}</span>
+                  <span id="act-end-err" className="field-error">
+                    {fieldErrors.endDate}
+                  </span>
                 ) : null}
               </div>
             </div>
@@ -599,7 +617,12 @@ function ActivityFormDialogInner({
 }
 
 interface ArchiveActivityDialogProps {
-  activity: { id: string; title: string } | null;
+  activity: {
+    id: string;
+    title: string;
+    incompleteTasksCount?: number;
+    overdueTasksCount?: number;
+  } | null;
   onCancel: () => void;
   onConfirm: (
     activityId: string
@@ -627,20 +650,30 @@ function ArchiveActivityDialogInner({
   onCancel,
   onConfirm,
 }: {
-  activity: { id: string; title: string };
+  activity: {
+    id: string;
+    title: string;
+    incompleteTasksCount?: number;
+    overdueTasksCount?: number;
+  };
   onCancel: () => void;
   onConfirm: ArchiveActivityDialogProps["onConfirm"];
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
   const submittingRef = useRef(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const incompleteCount = activity.incompleteTasksCount ?? 0;
+  const overdueCount = activity.overdueTasksCount ?? 0;
+  const requiresAck = incompleteCount > 0;
+
   useModalAccessibility(panelRef, onCancel, submittingRef, cancelBtnRef);
 
   const handleConfirm = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || (requiresAck && !acknowledged)) return;
     submittingRef.current = true;
     setSubmitting(true);
     setErrorMessage(null);
@@ -684,7 +717,7 @@ function ArchiveActivityDialogInner({
           </h2>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="icon-btn"
             onClick={onCancel}
             disabled={submitting}
             aria-label="Tutup konfirmasi"
@@ -714,8 +747,41 @@ function ArchiveActivityDialogInner({
             </strong>{" "}
             akan dipindahkan ke <strong>Arsip In-App (Hanya Baca)</strong>.
             Tindakan ini <strong>permanen dan tidak dapat dibatalkan</strong> —
-            detail dan status kegiatan tidak lagi dapat diubah setelah diarsipkan.
+            detail, tugas, dan tautan dokumen kegiatan tidak lagi dapat diubah setelah diarsipkan.
           </p>
+
+          {requiresAck ? (
+            <div className="info-callout warn" style={{ flexDirection: "column", gap: 8 }}>
+              <div>
+                <strong>Perhatian sebelum mengarsipkan:</strong> Masih ada{" "}
+                <strong className="tabular-nums">{incompleteCount} tugas belum selesai</strong>
+                {overdueCount > 0 ? (
+                  <>
+                    {" "}
+                    (<strong className="tabular-nums">{overdueCount} terlambat</strong>)
+                  </>
+                ) : null}{" "}
+                pada kegiatan ini.
+              </div>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 8,
+                  cursor: "pointer",
+                  fontWeight: 600,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={acknowledged}
+                  onChange={(e) => setAcknowledged(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>Saya paham kegiatan ini akan dikunci permanen meski masih ada tugas terbuka.</span>
+              </label>
+            </div>
+          ) : null}
         </div>
 
         <div className="modal-footer">
@@ -731,7 +797,7 @@ function ArchiveActivityDialogInner({
           <button
             type="button"
             className="btn btn-archive-confirm"
-            disabled={submitting}
+            disabled={submitting || (requiresAck && !acknowledged)}
             onClick={() => void handleConfirm()}
           >
             <LockIcon size={14} />
@@ -754,16 +820,31 @@ export function DeleteActivityDialog({
   onCancel,
   onConfirm,
 }: DeleteActivityDialogProps) {
-  useEffect(() => {
-    if (!activity) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activity, onCancel]);
-
   if (!activity) return null;
+  return (
+    <DeleteActivityDialogInner
+      key={activity.id}
+      activity={activity}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+function DeleteActivityDialogInner({
+  activity,
+  onCancel,
+  onConfirm,
+}: {
+  activity: DemoActivity;
+  onCancel: () => void;
+  onConfirm: (activityId: string) => void;
+}) {
+  const submittingRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useModalAccessibility(panelRef, onCancel, submittingRef, cancelBtnRef);
 
   return (
     <div
@@ -774,6 +855,8 @@ export function DeleteActivityDialog({
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         className="modal-panel narrow"
         role="alertdialog"
         aria-modal="true"
@@ -786,7 +869,7 @@ export function DeleteActivityDialog({
           </h2>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="icon-btn"
             onClick={onCancel}
             aria-label="Tutup konfirmasi"
           >
@@ -816,12 +899,17 @@ export function DeleteActivityDialog({
               {activity.documents.length} tautan dokumen
             </strong>{" "}
             akan dihapus dari penyimpanan lokal demo. Anda selalu dapat memulihkan
-            contoh awal melalui tombol Reset Data Demo.
+            contoh awal melalui tombol Reset.
           </p>
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+          <button
+            ref={cancelBtnRef}
+            type="button"
+            className="btn btn-secondary"
+            onClick={onCancel}
+          >
             Batal
           </button>
           <button

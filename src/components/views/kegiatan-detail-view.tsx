@@ -1,14 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ActivityFormModal,
   ArchiveActivityDialog,
 } from "@/components/activity-modal";
 import { AppShell } from "@/components/app-shell";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
+  DOMAIN_ROLE_LABELS,
   toProjectedDemoActivity,
   useDemoWorkspace,
 } from "@/components/demo-provider";
@@ -35,6 +45,7 @@ import {
   apiCreateActivityDocument,
   apiDeleteActivityDocument,
   apiListActivityDocuments,
+  apiUpdateActivityDocument,
   DOCUMENT_CATEGORY_LABELS,
   DOCUMENT_VISIBILITY_LABELS,
 } from "@/lib/api/documents";
@@ -44,6 +55,7 @@ import {
   apiDeleteActivityDivision,
   apiListActivityDivisions,
   apiListActivityTasks,
+  apiUpdateActivityDivision,
   apiUpdateActivityTask,
   toEventHealthSummary,
 } from "@/lib/api/tasks";
@@ -73,9 +85,41 @@ import {
 } from "@/types/domain";
 import type { ActivityDivisionDTO, ActivityTaskDTO } from "@/types/task";
 
-export default function KegiatanDetailPage() {
+type DetailSectionTab = "tasks" | "documents" | "committee";
+type TaskUrgencyFilter = "all" | "overdue" | "open" | "done";
+
+function extractDomainHost(rawUrl: string): string | null {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./, "");
+    return host || null;
+  } catch {
+    return null;
+  }
+}
+
+function deriveDefaultDueDate(
+  startDate: string,
+  endDate: string,
+  referenceDate: string
+): string {
+  const candidate = addDaysToIso(referenceDate, 5);
+  if (candidate >= startDate && candidate <= endDate) return candidate;
+  if (endDate >= referenceDate) return endDate;
+  return startDate || referenceDate;
+}
+
+function KegiatanDetailContent() {
   const params = useParams<{ id: string }>();
+  const searchParams = useSearchParams();
   const activityId = typeof params.id === "string" ? params.id : "";
+  const initialUrgency: TaskUrgencyFilter =
+    searchParams.get("urgency") === "overdue" ? "overdue" : "all";
+  const initialTab: DetailSectionTab =
+    searchParams.get("tab") === "documents"
+      ? "documents"
+      : searchParams.get("tab") === "committee"
+        ? "committee"
+        : "tasks";
 
   const {
     runtimeMode,
@@ -92,13 +136,19 @@ export default function KegiatanDetailPage() {
     updateActivityStatus,
     archiveActivity,
     updateTaskStatus,
+    updateTask,
     addTask,
+    addDivision,
+    updateDivision,
+    deleteDivision,
     addDocumentLink,
+    updateDocumentLink,
+    deleteDocumentLink,
+    showNotice,
   } = useDemoWorkspace();
 
   const isProduction = runtimeMode === "production_auth";
 
-  // Dedicated detail fetch in production_auth so direct loads and concurrent archive states stay authoritative
   const [prodDetail, setProdDetail] = useState<ActivitySummaryDTO | null>(null);
   const [prodDivisions, setProdDivisions] = useState<ActivityDivisionDTO[]>([]);
   const [prodTasks, setProdTasks] = useState<ActivityTaskDTO[]>([]);
@@ -111,11 +161,18 @@ export default function KegiatanDetailPage() {
   const [detailNotFound, setDetailNotFound] = useState<boolean>(false);
   const detailGuardRef = useRef(createStaleRequestGuard());
   const detailAbortRef = useRef<AbortController | null>(null);
+  const newTaskTitleRef = useRef<HTMLInputElement | null>(null);
+  const tasksPanelRef = useRef<HTMLElement | null>(null);
 
   const scopeKey = activeWorkspace ? `${activeWorkspace.id}:${activityId}` : null;
 
   const loadProductionDetail = useCallback(async () => {
-    if (!isProduction || sessionStatus !== "authenticated" || !activeWorkspace || !activityId) {
+    if (
+      !isProduction ||
+      sessionStatus !== "authenticated" ||
+      !activeWorkspace ||
+      !activityId
+    ) {
       return;
     }
     const key = `${activeWorkspace.id}:${activityId}`;
@@ -204,7 +261,14 @@ export default function KegiatanDetailPage() {
       return prodDetail;
     }
     return getProductionActivityMeta(activityId);
-  }, [isProduction, prodDetail, prodDetailScopeKey, scopeKey, getProductionActivityMeta, activityId]);
+  }, [
+    isProduction,
+    prodDetail,
+    prodDetailScopeKey,
+    scopeKey,
+    getProductionActivityMeta,
+    activityId,
+  ]);
 
   const scopedProdDivisions = useMemo(
     () => (isProduction && prodDetailScopeKey === scopeKey ? prodDivisions : []),
@@ -267,34 +331,51 @@ export default function KegiatanDetailPage() {
     activityId,
   ]);
 
+  const [activeTab, setActiveTab] = useState<DetailSectionTab>(initialTab);
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
+  const [urgencyFilter, setUrgencyFilter] =
+    useState<TaskUrgencyFilter>(initialUrgency);
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [statusUpdating, setStatusUpdating] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
-  // Inline add division state (production_auth)
+  // Single active inline form/editor state (one thing at a time)
   const [showAddDivision, setShowAddDivision] = useState(false);
+  const [showAddTask, setShowAddTask] = useState(false);
+  const [showAddDoc, setShowAddDoc] = useState(false);
+
+  // Add division fields
   const [divisionName, setDivisionName] = useState("");
   const [divisionCoordinator, setDivisionCoordinator] = useState("");
   const [divisionSubmitting, setDivisionSubmitting] = useState(false);
   const [divisionError, setDivisionError] = useState<string | null>(null);
-  const [deletingDivisionId, setDeletingDivisionId] = useState<string | null>(
-    null
-  );
 
-  // Inline add task state
-  const [showAddTask, setShowAddTask] = useState(false);
+  // Inline edit division state
+  const [editingDivisionId, setEditingDivisionId] = useState<string | null>(null);
+  const [editDivName, setEditDivName] = useState("");
+  const [editDivCoordinator, setEditDivCoordinator] = useState("");
+  const [editDivSubmitting, setEditDivSubmitting] = useState(false);
+
+  // Add task fields
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDivisionId, setTaskDivisionId] = useState("");
   const [taskAssignee, setTaskAssignee] = useState("");
-  const [taskDueDate, setTaskDueDate] = useState(() => addDaysToIso(referenceDate, 5));
+  const [taskDueDate, setTaskDueDate] = useState("");
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
   const [taskActionError, setTaskActionError] = useState<string | null>(null);
 
-  // Inline add document link state
-  const [showAddDoc, setShowAddDoc] = useState(false);
+  // Inline edit task state
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState("");
+  const [editTaskDivisionId, setEditTaskDivisionId] = useState("");
+  const [editTaskAssignee, setEditTaskAssignee] = useState("");
+  const [editTaskDueDate, setEditTaskDueDate] = useState("");
+  const [editTaskSubmitting, setEditTaskSubmitting] = useState(false);
+
+  // Add document fields
   const [docTitle, setDocTitle] = useState("");
   const [docCategory, setDocCategory] = useState<DemoDocumentCategory>("Proposal");
   const [prodDocCategory, setProdDocCategory] =
@@ -306,20 +387,68 @@ export default function KegiatanDetailPage() {
   const [docVisibility, setDocVisibility] =
     useState<DemoDocumentLink["visibility"]>("Seluruh Panitia");
   const [docSubmitting, setDocSubmitting] = useState(false);
-  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
+
+  // Inline edit document state
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editDocTitle, setEditDocTitle] = useState("");
+  const [editDocCategory, setEditDocCategory] =
+    useState<DemoDocumentCategory>("Proposal");
+  const [editProdDocCategory, setEditProdDocCategory] =
+    useState<DocumentCategory>("proposal");
+  const [editDocVisibility, setEditDocVisibility] =
+    useState<DemoDocumentLink["visibility"]>("Seluruh Panitia");
+  const [editProdDocVisibility, setEditProdDocVisibility] =
+    useState<DocumentVisibility>("all_committee");
+  const [editDocUrl, setEditDocUrl] = useState("");
+  const [editDocNotes, setEditDocNotes] = useState("");
+  const [editDocSubmitting, setEditDocSubmitting] = useState(false);
+
+  // Shared confirmation dialog for destructive deletes
+  const [confirmState, setConfirmState] = useState<{
+    kind: "division" | "document";
+    id: string;
+    title: string;
+  } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const memberMap = useMemo(
     () => new Map(data.members.map((member) => [member.id, member])),
-    [data.members],
+    [data.members]
   );
+
+  const suggestedMemberNames = useMemo(() => {
+    const names = new Set<string>();
+    if (activity?.chairName) names.add(activity.chairName);
+    for (const m of data.members) names.add(m.name);
+    for (const t of activity?.tasks ?? []) {
+      if (t.assigneeName) names.add(t.assigneeName);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "id-ID"));
+  }, [activity, data.members]);
+
+  const closeAllInlineEditors = () => {
+    setShowAddDivision(false);
+    setShowAddTask(false);
+    setShowAddDoc(false);
+    setEditingDivisionId(null);
+    setEditingTaskId(null);
+    setEditingDocId(null);
+  };
 
   if (isProduction && detailLoading && !activity) {
     return (
-      <AppShell title="Detail Kegiatan">
+      <AppShell title="Memuat Kegiatan...">
         <div className="panel">
-          <div className="empty-state" role="status" aria-live="polite">
-            <p className="empty-desc">Memuat detail kegiatan...</p>
+          <div className="skeleton-list" role="status" aria-live="polite" aria-label="Memuat detail kegiatan">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="skeleton-row">
+                <div className="skeleton-line lg w-60" />
+                <div className="skeleton-line w-80" />
+                <div className="skeleton-line w-40" />
+              </div>
+            ))}
           </div>
         </div>
       </AppShell>
@@ -364,7 +493,11 @@ export default function KegiatanDetailPage() {
                 ? "Kegiatan tidak ditemukan pada ruang kerja aktif Anda atau alamat tautan tidak valid."
                 : "Kegiatan mungkin telah dihapus dari data demo lokal atau alamat tautan tidak valid."}
             </p>
-            <Link href={resolveHref("/kegiatan")} className="btn btn-primary btn-sm" style={{ marginTop: 8 }}>
+            <Link
+              href={resolveHref("/kegiatan")}
+              className="btn btn-primary btn-sm"
+              style={{ marginTop: 8 }}
+            >
               Kembali ke Daftar Kegiatan
             </Link>
           </div>
@@ -381,7 +514,7 @@ export default function KegiatanDetailPage() {
     : canCreateActivity && !isArchived;
   const canArchive = isProduction
     ? Boolean(syncedProdMeta?.canArchive) && !isArchived
-    : false;
+    : canCreateActivity && !isArchived;
   const archivedAtDate = syncedProdMeta?.archivedAt
     ? syncedProdMeta.archivedAt.slice(0, 10)
     : null;
@@ -393,22 +526,45 @@ export default function KegiatanDetailPage() {
   const prodDivisionById = new Map(
     scopedProdDivisions.map((div) => [div.id, div])
   );
+  const prodDocumentById = new Map(
+    scopedProdDocuments.map((doc) => [doc.id, doc])
+  );
 
-  const filteredTasks =
-    selectedDivisionId === "all"
-      ? activity.tasks
-      : activity.tasks.filter((task) => task.divisionId === selectedDivisionId);
+  const incompleteTasksCount = Math.max(
+    0,
+    health.nonCancelledCount - health.completedCount
+  );
+
+  const overdueTasksCount = activity.tasks.filter(
+    (t) => !isArchived && isTaskOverdue(t, referenceDate)
+  ).length;
+  const openTasksCount = activity.tasks.filter(
+    (t) => t.status === "todo" || t.status === "in_progress"
+  ).length;
+  const doneTasksCount = activity.tasks.filter((t) => t.status === "done").length;
+
+  const filteredTasks = activity.tasks.filter((task) => {
+    if (selectedDivisionId !== "all" && task.divisionId !== selectedDivisionId) {
+      return false;
+    }
+    if (urgencyFilter === "overdue") {
+      return !isArchived && isTaskOverdue(task, referenceDate);
+    }
+    if (urgencyFilter === "open") {
+      return task.status === "todo" || task.status === "in_progress";
+    }
+    if (urgencyFilter === "done") {
+      return task.status === "done";
+    }
+    return true;
+  });
 
   const assignedMemberIds = new Set<string>();
   for (const div of activity.divisions) {
     if (div.coordinatorMemberId) assignedMemberIds.add(div.coordinatorMemberId);
-    for (const memberId of div.memberIds) {
-      assignedMemberIds.add(memberId);
-    }
+    for (const memberId of div.memberIds) assignedMemberIds.add(memberId);
   }
-  for (const extId of activity.externalMemberIds) {
-    assignedMemberIds.add(extId);
-  }
+  for (const extId of activity.externalMemberIds) assignedMemberIds.add(extId);
 
   const committeeMembers = Array.from(assignedMemberIds)
     .map((id) => memberMap.get(id))
@@ -419,17 +575,34 @@ export default function KegiatanDetailPage() {
       ? taskDivisionId
       : (activity.divisions[0]?.id ?? "");
 
+  const effectiveTaskDueDate =
+    taskDueDate ||
+    deriveDefaultDueDate(activity.startDate, activity.endDate, referenceDate);
+
+  const activeRoleLabel = activeWorkspace
+    ? DOMAIN_ROLE_LABELS[activeWorkspace.role]
+    : "Anggota";
+
+  // --- Division handlers ---
   const handleAddDivision = async (event: FormEvent) => {
     event.preventDefault();
-    if (!isProduction || !activeWorkspace || isArchived || !canEdit || divisionSubmitting) {
-      return;
-    }
+    if (isArchived || !canEdit || divisionSubmitting) return;
     const trimmedName = divisionName.trim();
     if (trimmedName.length < 2) {
       setDivisionError("Nama divisi minimal 2 karakter.");
       return;
     }
 
+    if (!isProduction) {
+      addDivision(activity.id, trimmedName);
+      setDivisionName("");
+      setDivisionCoordinator("");
+      setDivisionError(null);
+      setShowAddDivision(false);
+      return;
+    }
+
+    if (!activeWorkspace) return;
     setDivisionSubmitting(true);
     setDivisionError(null);
     try {
@@ -446,6 +619,7 @@ export default function KegiatanDetailPage() {
       setDivisionCoordinator("");
       setShowAddDivision(false);
       setTaskDivisionId(created.id);
+      showNotice(`Divisi "${created.name}" berhasil ditambahkan.`);
       await Promise.all([loadProductionDetail(), reloadActivities()]);
     } catch (error) {
       setDivisionError(
@@ -458,35 +632,51 @@ export default function KegiatanDetailPage() {
     }
   };
 
-  const handleDeleteDivision = async (divisionId: string) => {
-    if (!isProduction || !activeWorkspace || isArchived || !canEdit || deletingDivisionId) {
+  const handleSaveDivisionEdit = async (event: FormEvent, divisionId: string) => {
+    event.preventDefault();
+    if (isArchived || !canEdit || editDivSubmitting) return;
+    const trimmedName = editDivName.trim();
+    if (trimmedName.length < 2) {
+      setDivisionError("Nama divisi minimal 2 karakter.");
       return;
     }
-    setDeletingDivisionId(divisionId);
+
+    if (!isProduction) {
+      updateDivision(activity.id, divisionId, trimmedName);
+      setEditingDivisionId(null);
+      setDivisionError(null);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setEditDivSubmitting(true);
     setDivisionError(null);
     try {
-      await apiDeleteActivityDivision(
+      await apiUpdateActivityDivision(
         activeWorkspace.id,
         activity.id,
-        divisionId
+        divisionId,
+        {
+          name: trimmedName,
+          coordinatorName: editDivCoordinator.trim() || null,
+        }
       );
-      if (selectedDivisionId === divisionId) {
-        setSelectedDivisionId("all");
-      }
+      setEditingDivisionId(null);
+      showNotice("Perubahan divisi berhasil disimpan.");
       await Promise.all([loadProductionDetail(), reloadActivities()]);
     } catch (error) {
       setDivisionError(
         error instanceof ClientApiError
           ? error.message
-          : "Gagal menghapus divisi."
+          : "Gagal memperbarui divisi."
       );
     } finally {
-      setDeletingDivisionId(null);
+      setEditDivSubmitting(false);
     }
   };
 
-  const handleAddTask = async (event: FormEvent) => {
-    event.preventDefault();
+  // --- Task handlers ---
+  const submitNewTask = async (keepOpen: boolean) => {
     if (isArchived || !canEdit || taskSubmitting) return;
     if (taskTitle.trim().length < 3) {
       setTaskError("Judul tugas minimal 3 karakter.");
@@ -500,7 +690,7 @@ export default function KegiatanDetailPage() {
       setTaskError("Penanggung jawab (PIC) wajib diisi.");
       return;
     }
-    if (!taskDueDate) {
+    if (!effectiveTaskDueDate) {
       setTaskError("Tenggat tugas wajib diisi.");
       return;
     }
@@ -510,13 +700,17 @@ export default function KegiatanDetailPage() {
         divisionId: effectiveDivisionId,
         title: taskTitle,
         assigneeName: taskAssignee,
-        dueDate: taskDueDate,
+        dueDate: effectiveTaskDueDate,
         status: "todo",
       });
       setTaskTitle("");
-      setTaskAssignee("");
       setTaskError(null);
-      setShowAddTask(false);
+      if (keepOpen) {
+        window.requestAnimationFrame(() => newTaskTitleRef.current?.focus());
+      } else {
+        setTaskAssignee("");
+        setShowAddTask(false);
+      }
       return;
     }
 
@@ -531,12 +725,17 @@ export default function KegiatanDetailPage() {
         description: "",
         assigneeName: taskAssignee.trim(),
         assigneeUserId: null,
-        dueDate: taskDueDate,
+        dueDate: effectiveTaskDueDate,
         status: "todo",
       });
       setTaskTitle("");
-      setTaskAssignee("");
-      setShowAddTask(false);
+      showNotice("Tugas baru berhasil ditambahkan.");
+      if (keepOpen) {
+        window.requestAnimationFrame(() => newTaskTitleRef.current?.focus());
+      } else {
+        setTaskAssignee("");
+        setShowAddTask(false);
+      }
       await Promise.all([loadProductionDetail(), reloadActivities()]);
     } catch (error) {
       setTaskError(
@@ -546,6 +745,58 @@ export default function KegiatanDetailPage() {
       );
     } finally {
       setTaskSubmitting(false);
+    }
+  };
+
+  const handleSaveTaskEdit = async (event: FormEvent, taskId: string) => {
+    event.preventDefault();
+    if (isArchived || !canEdit || editTaskSubmitting) return;
+    if (editTaskTitle.trim().length < 3) {
+      setTaskActionError("Judul tugas minimal 3 karakter.");
+      return;
+    }
+    if (editTaskAssignee.trim().length < 2) {
+      setTaskActionError("Penanggung jawab (PIC) wajib diisi.");
+      return;
+    }
+    if (!editTaskDueDate) {
+      setTaskActionError("Tenggat tugas wajib diisi.");
+      return;
+    }
+
+    if (!isProduction) {
+      updateTask(activity.id, taskId, {
+        title: editTaskTitle,
+        divisionId: editTaskDivisionId,
+        assigneeName: editTaskAssignee,
+        dueDate: editTaskDueDate,
+      });
+      setEditingTaskId(null);
+      setTaskActionError(null);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setEditTaskSubmitting(true);
+    setTaskActionError(null);
+    try {
+      await apiUpdateActivityTask(activeWorkspace.id, activity.id, taskId, {
+        title: editTaskTitle.trim(),
+        divisionId: editTaskDivisionId,
+        assigneeName: editTaskAssignee.trim(),
+        dueDate: editTaskDueDate,
+      });
+      setEditingTaskId(null);
+      showNotice("Perubahan tugas berhasil disimpan.");
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setTaskActionError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memperbarui rincian tugas."
+      );
+    } finally {
+      setEditTaskSubmitting(false);
     }
   };
 
@@ -578,10 +829,7 @@ export default function KegiatanDetailPage() {
     }
   };
 
-  const prodDocumentById = new Map(
-    scopedProdDocuments.map((doc) => [doc.id, doc])
-  );
-
+  // --- Document handlers ---
   const handleAddDocument = async (event: FormEvent) => {
     event.preventDefault();
     if (isArchived || !canEdit || docSubmitting) return;
@@ -625,6 +873,7 @@ export default function KegiatanDetailPage() {
       setDocUrl("");
       setDocNotes("");
       setShowAddDoc(false);
+      showNotice("Tautan dokumen berhasil ditambahkan.");
       await Promise.all([loadProductionDetail(), reloadActivities()]);
     } catch (error) {
       setDocError(
@@ -637,46 +886,146 @@ export default function KegiatanDetailPage() {
     }
   };
 
-  const handleDeleteDocument = async (docId: string) => {
-    if (!isProduction || !activeWorkspace || isArchived || !canEdit || deletingDocId) {
+  const handleSaveDocEdit = async (event: FormEvent, docId: string) => {
+    event.preventDefault();
+    if (isArchived || !canEdit || editDocSubmitting) return;
+    if (editDocTitle.trim().length < 3) {
+      setDocError("Judul dokumen minimal 3 karakter.");
       return;
     }
-    setDeletingDocId(docId);
+    if (!isValidExternalHttpUrl(editDocUrl)) {
+      setDocError("Masukkan tautan eksternal yang valid (https:// atau http://).");
+      return;
+    }
+
+    if (!isProduction) {
+      updateDocumentLink(activity.id, docId, {
+        title: editDocTitle,
+        category: editDocCategory,
+        url: editDocUrl,
+        visibility: editDocVisibility,
+      });
+      setEditingDocId(null);
+      setDocError(null);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setEditDocSubmitting(true);
     setDocError(null);
     try {
-      await apiDeleteActivityDocument(activeWorkspace.id, activity.id, docId);
+      await apiUpdateActivityDocument(activeWorkspace.id, activity.id, docId, {
+        title: editDocTitle.trim(),
+        category: editProdDocCategory,
+        externalUrl: editDocUrl.trim(),
+        visibility: editProdDocVisibility,
+        notes: editDocNotes.trim(),
+      });
+      setEditingDocId(null);
+      showNotice("Tautan dokumen berhasil diperbarui.");
       await Promise.all([loadProductionDetail(), reloadActivities()]);
     } catch (error) {
       setDocError(
         error instanceof ClientApiError
           ? error.message
-          : "Gagal menghapus tautan dokumen."
+          : "Gagal memperbarui tautan dokumen."
       );
     } finally {
-      setDeletingDocId(null);
+      setEditDocSubmitting(false);
+    }
+  };
+
+  // --- Shared confirmed delete handler ---
+  const handleConfirmDelete = async () => {
+    if (!confirmState || confirmLoading) return;
+
+    if (!isProduction) {
+      if (confirmState.kind === "division") {
+        deleteDivision(activity.id, confirmState.id);
+        if (selectedDivisionId === confirmState.id) {
+          setSelectedDivisionId("all");
+        }
+      } else {
+        deleteDocumentLink(activity.id, confirmState.id);
+      }
+      setConfirmState(null);
+      setConfirmError(null);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setConfirmLoading(true);
+    setConfirmError(null);
+    try {
+      if (confirmState.kind === "division") {
+        await apiDeleteActivityDivision(
+          activeWorkspace.id,
+          activity.id,
+          confirmState.id
+        );
+        if (selectedDivisionId === confirmState.id) {
+          setSelectedDivisionId("all");
+        }
+        showNotice(`Divisi "${confirmState.title}" berhasil dihapus.`);
+      } else {
+        await apiDeleteActivityDocument(
+          activeWorkspace.id,
+          activity.id,
+          confirmState.id
+        );
+        showNotice(`Tautan "${confirmState.title}" berhasil dihapus.`);
+      }
+      setConfirmState(null);
+      await Promise.all([loadProductionDetail(), reloadActivities()]);
+    } catch (error) {
+      setConfirmError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal menghapus item. Silakan coba kembali."
+      );
+    } finally {
+      setConfirmLoading(false);
     }
   };
 
   const handleStatusChange = async (nextStatus: DemoActivityStatus) => {
     if (isArchived || !canEdit || statusUpdating) return;
-    if (isProduction && nextStatus === "archived") {
+    if (nextStatus === "archived") {
       setArchiveOpen(true);
       return;
     }
     setStatusUpdating(true);
+    setStatusError(null);
     try {
-      await updateActivityStatus(activity.id, nextStatus);
+      const result = await updateActivityStatus(activity.id, nextStatus);
+      if (!result.ok) {
+        setStatusError(result.error);
+        return;
+      }
       if (isProduction) {
         await loadProductionDetail();
       }
+    } catch (error) {
+      setStatusError(
+        error instanceof Error
+          ? error.message
+          : "Gagal memperbarui status kegiatan."
+      );
     } finally {
       setStatusUpdating(false);
     }
   };
 
+  const handleSelectDivision = (divId: string) => {
+    setSelectedDivisionId((prev) => (prev === divId ? "all" : divId));
+    if (typeof window !== "undefined" && window.innerWidth <= 1080) {
+      tasksPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   return (
     <AppShell
-      title="Detail Kegiatan"
+      title={activity.title}
       subtitle={`${activity.period ? `Periode ${activity.period} · ` : ""}Ketua Panitia: ${activity.chairName}`}
       actions={
         isArchived ? (
@@ -689,20 +1038,20 @@ export default function KegiatanDetailPage() {
             {canEdit ? (
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-sand btn-sm"
                 onClick={() => setEditOpen(true)}
               >
-                <EditIcon size={15} />
+                <EditIcon size={14} />
                 <span>Ubah Kegiatan</span>
               </button>
             ) : null}
             {canArchive ? (
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary btn-sm"
                 onClick={() => setArchiveOpen(true)}
               >
-                <LockIcon size={15} />
+                <LockIcon size={14} />
                 <span>Arsipkan</span>
               </button>
             ) : null}
@@ -710,15 +1059,28 @@ export default function KegiatanDetailPage() {
         )
       }
     >
+      <datalist id="member-name-suggestions">
+        {suggestedMemberNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
       <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href={resolveHref("/")}>Dashboard</Link>
         <ChevronRightIcon size={14} />
         <Link href={resolveHref("/kegiatan")}>Program &amp; Kegiatan</Link>
         <ChevronRightIcon size={14} />
-        <span style={{ color: "var(--ink-primary)", fontWeight: 550 }}>
+        <span style={{ color: "var(--ink-primary)", fontWeight: 600 }}>
           {activity.title}
         </span>
       </nav>
+
+      {statusError ? (
+        <div className="info-callout danger" role="alert">
+          <AlertIcon size={16} style={{ flexShrink: 0 }} />
+          <span>{statusError}</span>
+        </div>
+      ) : null}
 
       {isArchived ? (
         <div className="detail-banner" role="note">
@@ -728,15 +1090,15 @@ export default function KegiatanDetailPage() {
             {archivedAtDate
               ? ` sejak ${formatIndonesianDate(archivedAtDate)}`
               : ""}
-            . Pengarsipan bersifat permanen — data kegiatan tetap dapat dilihat
+            . Pengarsipan bersifat permanen — seluruh riwayat tetap dapat dilihat
             namun tidak dapat diubah.
           </span>
         </div>
-      ) : isProduction && !canEdit ? (
+      ) : !canEdit ? (
         <div className="detail-banner" role="note">
           <LockIcon size={16} style={{ flexShrink: 0 }} />
           <span>
-            Anda memiliki akses baca (<strong>Anggota Internal</strong>) pada
+            Anda memiliki akses baca (<strong>{activeRoleLabel}</strong>) pada
             kegiatan ini. Perubahan atau pengarsipan hanya dapat dilakukan oleh
             admin ruang kerja.
           </span>
@@ -744,13 +1106,36 @@ export default function KegiatanDetailPage() {
       ) : null}
 
       {!isArchived && health.warningState === "needs_attention" ? (
-        <div className="detail-banner warn" role="alert">
-          <AlertIcon size={16} style={{ flexShrink: 0 }} />
-          <span>
-            <strong>Event Health — Perlu Perhatian:</strong> terdapat{" "}
-            <strong className="tabular-nums">{health.overdueIncompleteCount} tugas</strong>{" "}
-            yang melewati tenggat dan belum selesai.
-          </span>
+        <div
+          className="detail-banner warn"
+          role="alert"
+          style={{ justifyContent: "space-between", flexWrap: "wrap" }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <AlertIcon size={16} style={{ flexShrink: 0 }} />
+            <span>
+              <strong>Event Health — Perlu Perhatian:</strong> terdapat{" "}
+              <strong className="tabular-nums">
+                {health.overdueIncompleteCount} tugas
+              </strong>{" "}
+              yang melewati tenggat dan belum selesai.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setActiveTab("tasks");
+              setSelectedDivisionId("all");
+              setUrgencyFilter("overdue");
+              tasksPanelRef.current?.scrollIntoView({
+                behavior: "smooth",
+                block: "start",
+              });
+            }}
+          >
+            Saring Tugas Terlambat
+          </button>
         </div>
       ) : null}
 
@@ -758,12 +1143,20 @@ export default function KegiatanDetailPage() {
         <div className="detail-header-panel">
           <div className="detail-header-top">
             <div className="detail-header-info">
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
                 <h2 className="detail-title">{activity.title}</h2>
                 <ActivityStatusBadge status={activity.status} />
               </div>
               <p className="detail-description">
-                {activity.description || "Belum ada deskripsi ringkas untuk kegiatan ini."}
+                {activity.description ||
+                  "Belum ada deskripsi ringkas untuk kegiatan ini."}
               </p>
             </div>
 
@@ -775,7 +1168,7 @@ export default function KegiatanDetailPage() {
                 <select
                   id="detail-status-select"
                   className="select"
-                  style={{ width: "auto", minWidth: 165 }}
+                  style={{ width: "auto", minWidth: 170 }}
                   value={activity.status}
                   disabled={isArchived || statusUpdating}
                   onChange={(e) =>
@@ -785,9 +1178,7 @@ export default function KegiatanDetailPage() {
                   <option value="planned">Status: Direncanakan</option>
                   <option value="active">Status: Aktif</option>
                   <option value="completed">Status: Selesai</option>
-                  {!isProduction ? (
-                    <option value="archived">Status: Diarsipkan</option>
-                  ) : null}
+                  <option value="archived">Status: Diarsipkan...</option>
                 </select>
               </div>
             ) : null}
@@ -817,7 +1208,7 @@ export default function KegiatanDetailPage() {
                 {health.cancelledCount > 0 ? (
                   <div style={{ marginTop: 4 }}>
                     <span className="kpi-meta">
-                      {health.cancelledCount} dibatalkan (dikecualikan)
+                      {health.cancelledCount} dibatalkan (tidak masuk hitungan)
                     </span>
                   </div>
                 ) : null}
@@ -827,16 +1218,53 @@ export default function KegiatanDetailPage() {
         </div>
       </section>
 
-      <div className="detail-layout">
-        <div className="stack-col">
-          <section className="panel" aria-labelledby="tasks-heading">
+      {/* Operate-mode section tabs — eliminates 5-panel vertical overload */}
+      <div className="detail-tabs" role="group" aria-label="Bagian detail kegiatan">
+        <button
+          type="button"
+          className={`detail-tab-btn ${activeTab === "tasks" ? "active" : ""}`}
+          aria-pressed={activeTab === "tasks"}
+          onClick={() => setActiveTab("tasks")}
+        >
+          <span>Tugas &amp; Divisi</span>
+          <span className="detail-tab-count">{activity.tasks.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`detail-tab-btn ${activeTab === "documents" ? "active" : ""}`}
+          aria-pressed={activeTab === "documents"}
+          onClick={() => setActiveTab("documents")}
+        >
+          <span>Cloud Document</span>
+          <span className="detail-tab-count">{activity.documents.length}</span>
+        </button>
+        <button
+          type="button"
+          className={`detail-tab-btn ${activeTab === "committee" ? "active" : ""}`}
+          aria-pressed={activeTab === "committee"}
+          onClick={() => setActiveTab("committee")}
+        >
+          <span>Kepanitiaan</span>
+          {!isProduction ? (
+            <span className="detail-tab-count">{committeeMembers.length}</span>
+          ) : null}
+        </button>
+      </div>
+
+      {activeTab === "tasks" ? (
+        <div className="detail-layout">
+          <section
+            ref={tasksPanelRef}
+            className="panel"
+            aria-labelledby="tasks-heading"
+          >
             <div className="panel-header">
               <div>
                 <h2 id="tasks-heading" className="panel-title">
                   Task and Monitoring
                 </h2>
                 <p className="panel-subtitle">
-                  Perbarui status tugas untuk langsung menghitung ulang Event Health dan Dashboard.
+                  Centang atau ubah tugas untuk langsung memperbarui Event Health.
                 </p>
               </div>
               {canEdit ? (
@@ -846,11 +1274,13 @@ export default function KegiatanDetailPage() {
                   disabled={activity.divisions.length === 0}
                   title={
                     activity.divisions.length === 0
-                      ? "Tambahkan divisi terlebih dahulu pada panel Divisi Kepanitiaan"
+                      ? "Tambahkan divisi terlebih dahulu sebelum membuat tugas"
                       : undefined
                   }
                   onClick={() => {
-                    setShowAddTask((prev) => !prev);
+                    const nextOpen = !showAddTask;
+                    closeAllInlineEditors();
+                    setShowAddTask(nextOpen);
                     setTaskError(null);
                   }}
                 >
@@ -861,34 +1291,64 @@ export default function KegiatanDetailPage() {
             </div>
 
             {taskActionError ? (
-              <div
-                className="detail-banner"
-                role="alert"
-                style={{
-                  margin: "12px 18px 0 18px",
-                  borderColor: "var(--status-danger-border)",
-                  backgroundColor: "var(--status-danger-bg)",
-                  color: "var(--status-danger-text)",
-                }}
-              >
-                <AlertIcon size={15} style={{ flexShrink: 0 }} />
-                <span>{taskActionError}</span>
+              <div style={{ padding: "12px 18px 0" }}>
+                <div className="info-callout danger" role="alert">
+                  <AlertIcon size={15} style={{ flexShrink: 0 }} />
+                  <span>{taskActionError}</span>
+                </div>
               </div>
             ) : null}
 
-            {activity.divisions.length > 0 ? (
+            <div
+              style={{
+                padding: "10px 18px",
+                borderBottom: "1px solid var(--border-subtle)",
+                backgroundColor: "var(--bg-subtle)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
               <div
-                style={{
-                  padding: "10px 18px",
-                  borderBottom: "1px solid var(--border-subtle)",
-                  backgroundColor: "#fafbf8",
-                }}
+                className="filter-tabs"
+                role="group"
+                aria-label="Filter status tugas"
               >
-                <div className="filter-tabs" role="tablist" aria-label="Filter tugas berdasarkan divisi">
+                {[
+                  { id: "all" as const, label: "Semua", count: activity.tasks.length },
+                  {
+                    id: "overdue" as const,
+                    label: "Terlambat",
+                    count: overdueTasksCount,
+                  },
+                  { id: "open" as const, label: "Aktif", count: openTasksCount },
+                  { id: "done" as const, label: "Selesai", count: doneTasksCount },
+                ].map((chip) => {
+                  const active = urgencyFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      aria-pressed={active}
+                      className={`filter-tab ${active ? "active" : ""}`}
+                      onClick={() => setUrgencyFilter(chip.id)}
+                    >
+                      <span>{chip.label}</span>
+                      <span className="filter-tab-count">{chip.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activity.divisions.length > 0 ? (
+                <div
+                  className="filter-tabs"
+                  role="group"
+                  aria-label="Filter tugas berdasarkan divisi"
+                >
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={selectedDivisionId === "all"}
+                    aria-pressed={selectedDivisionId === "all"}
                     className={`filter-tab ${selectedDivisionId === "all" ? "active" : ""}`}
                     onClick={() => setSelectedDivisionId("all")}
                   >
@@ -896,14 +1356,15 @@ export default function KegiatanDetailPage() {
                     <span className="filter-tab-count">{activity.tasks.length}</span>
                   </button>
                   {activity.divisions.map((div) => {
-                    const count = activity.tasks.filter((t) => t.divisionId === div.id).length;
+                    const count = activity.tasks.filter(
+                      (t) => t.divisionId === div.id
+                    ).length;
                     const active = selectedDivisionId === div.id;
                     return (
                       <button
                         key={div.id}
                         type="button"
-                        role="tab"
-                        aria-selected={active}
+                        aria-pressed={active}
                         className={`filter-tab ${active ? "active" : ""}`}
                         onClick={() => setSelectedDivisionId(div.id)}
                       >
@@ -913,13 +1374,16 @@ export default function KegiatanDetailPage() {
                     );
                   })}
                 </div>
-              </div>
-            ) : null}
+              ) : null}
+            </div>
 
             {showAddTask && canEdit ? (
               <form
                 className="inline-form"
-                onSubmit={(e) => void handleAddTask(e)}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitNewTask(false);
+                }}
                 noValidate
               >
                 {taskError ? (
@@ -932,6 +1396,7 @@ export default function KegiatanDetailPage() {
                     Nama Tugas
                   </label>
                   <input
+                    ref={newTaskTitleRef}
                     id="new-task-title"
                     type="text"
                     className="input"
@@ -965,8 +1430,9 @@ export default function KegiatanDetailPage() {
                   <input
                     id="new-task-pic"
                     type="text"
+                    list="member-name-suggestions"
                     className="input"
-                    placeholder="Nama anggota"
+                    placeholder="Pilih atau ketik nama anggota"
                     value={taskAssignee}
                     onChange={(e) => setTaskAssignee(e.target.value)}
                     required
@@ -980,7 +1446,7 @@ export default function KegiatanDetailPage() {
                     id="new-task-due"
                     type="date"
                     className="input tabular-nums"
-                    value={taskDueDate}
+                    value={effectiveTaskDueDate}
                     onChange={(e) => setTaskDueDate(e.target.value)}
                     required
                   />
@@ -993,6 +1459,14 @@ export default function KegiatanDetailPage() {
                     onClick={() => setShowAddTask(false)}
                   >
                     Batal
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={taskSubmitting}
+                    onClick={() => void submitNewTask(true)}
+                  >
+                    Simpan &amp; Tambah Lagi
                   </button>
                   <button
                     type="submit"
@@ -1010,338 +1484,250 @@ export default function KegiatanDetailPage() {
                 <h3 className="empty-title">
                   {activity.divisions.length === 0
                     ? "Tambahkan divisi terlebih dahulu"
-                    : "Belum ada tugas pada tampilan ini"}
+                    : "Tidak ada tugas pada filter ini"}
                 </h3>
                 <p className="empty-desc">
                   {isArchived
-                    ? "Tidak ada catatan tugas pada divisi ini."
+                    ? "Tidak ada catatan tugas pada filter ini."
                     : activity.divisions.length === 0
-                      ? "Buat minimal satu divisi kustom pada panel Divisi Kepanitiaan sebelum menambahkan tugas."
-                      : canEdit
-                        ? "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."
-                        : "Belum ada tugas tercatat pada divisi ini."}
+                      ? "Buat minimal satu divisi kepanitiaan sebelum menambahkan tugas."
+                      : urgencyFilter !== "all" || selectedDivisionId !== "all"
+                        ? "Ubah filter status atau divisi untuk melihat seluruh tugas."
+                        : canEdit
+                          ? "Tambahkan tugas baru agar progres divisi dan Event Health dapat dipantau."
+                          : "Belum ada tugas tercatat pada kegiatan ini."}
                 </p>
+                {urgencyFilter !== "all" || selectedDivisionId !== "all" ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginTop: 6 }}
+                    onClick={() => {
+                      setUrgencyFilter("all");
+                      setSelectedDivisionId("all");
+                    }}
+                  >
+                    Tampilkan Semua Tugas
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div>
                 {filteredTasks.map((task) => {
-                  const overdue = !isArchived && isTaskOverdue(task, referenceDate);
+                  const overdue =
+                    !isArchived && isTaskOverdue(task, referenceDate);
                   const daysDelta = diffIsoDays(task.dueDate, referenceDate);
                   const isDone = task.status === "done";
                   const isCancelled = task.status === "cancelled";
                   const taskBusy = busyTaskId === task.id;
+                  const isEditingThis = editingTaskId === task.id;
 
                   return (
-                    <div key={task.id} className="task-row">
-                      <div className="task-left">
-                        <input
-                          type="checkbox"
-                          className="task-checkbox"
-                          checked={isDone}
-                          disabled={!canEdit || isArchived || isCancelled || taskBusy}
-                          aria-label={`Tandai tugas "${task.title}" selesai`}
-                          onChange={(e) =>
-                            void handleTaskStatusChange(
-                              task.id,
-                              e.target.checked ? "done" : "in_progress",
-                            )
-                          }
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div
-                            className={`task-title ${isDone ? "done" : ""} ${isCancelled ? "cancelled" : ""}`}
-                          >
-                            {task.title}
-                          </div>
-                          <div className="task-meta">
-                            <span>{divisionMap.get(task.divisionId) ?? "Umum"}</span>
-                            <span>PIC: {task.assigneeName}</span>
-                            <span className="tabular-nums">
-                              Tenggat: {formatIndonesianDate(task.dueDate)}
-                            </span>
-                            {overdue ? (
-                              <span className="badge badge-warn">
-                                {formatRelativeDueLabel(daysDelta)}
+                    <div key={task.id}>
+                      <div className="task-row">
+                        <div className="task-left">
+                          <input
+                            type="checkbox"
+                            className="task-checkbox"
+                            checked={isDone}
+                            disabled={
+                              !canEdit || isArchived || isCancelled || taskBusy
+                            }
+                            aria-label={`Tandai tugas "${task.title}" selesai`}
+                            onChange={(e) =>
+                              void handleTaskStatusChange(
+                                task.id,
+                                e.target.checked ? "done" : "in_progress"
+                              )
+                            }
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              className={`task-title ${isDone ? "done" : ""} ${isCancelled ? "cancelled" : ""}`}
+                            >
+                              {task.title}
+                            </div>
+                            <div className="task-meta">
+                              <span>
+                                {divisionMap.get(task.divisionId) ?? "Umum"}
                               </span>
-                            ) : null}
+                              <span>PIC: {task.assigneeName}</span>
+                              <span className="tabular-nums">
+                                Tenggat: {formatIndonesianDate(task.dueDate)}
+                              </span>
+                              {overdue ? (
+                                <span className="badge badge-warn">
+                                  {formatRelativeDueLabel(daysDelta)}
+                                </span>
+                              ) : null}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="task-right">
-                        <label htmlFor={`task-status-${task.id}`} className="sr-only">
-                          Status tugas {task.title}
-                        </label>
-                        <select
-                          id={`task-status-${task.id}`}
-                          className="select task-status-select"
-                          value={task.status}
-                          disabled={!canEdit || isArchived || taskBusy}
-                          onChange={(e) =>
-                            void handleTaskStatusChange(
-                              task.id,
-                              e.target.value as DemoTaskStatus,
-                            )
-                          }
-                        >
-                          <option value="todo">Belum Mulai</option>
-                          <option value="in_progress">Berjalan</option>
-                          <option value="done">Selesai</option>
-                          <option value="cancelled">Dibatalkan</option>
-                        </select>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          <section className="panel" aria-labelledby="docs-heading">
-            <div className="panel-header">
-              <div>
-                <h2 id="docs-heading" className="panel-title">
-                  Cloud Document
-                </h2>
-                <p className="panel-subtitle">
-                  Metadata dan tautan eksternal (Proposal, Surat, Notulen, LPJ). Unggah berkas biner tidak aktif pada MVP.
-                </p>
-              </div>
-              {canEdit ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setShowAddDoc((prev) => !prev);
-                    setDocError(null);
-                  }}
-                >
-                  <PlusIcon size={14} />
-                  <span>{showAddDoc ? "Tutup Form" : "Tambah Tautan"}</span>
-                </button>
-              ) : null}
-            </div>
-
-            {showAddDoc && canEdit ? (
-              <form
-                className="inline-form"
-                onSubmit={(e) => void handleAddDocument(e)}
-                noValidate
-              >
-                {docError ? (
-                  <div className="inline-form-full field-error" role="alert">
-                    {docError}
-                  </div>
-                ) : null}
-                <div className="field-group inline-form-full">
-                  <label htmlFor="doc-title" className="field-label">
-                    Judul Dokumen
-                  </label>
-                  <input
-                    id="doc-title"
-                    type="text"
-                    className="input"
-                    placeholder="Contoh: Notulen Rapat Pleno Divisi Acara"
-                    value={docTitle}
-                    onChange={(e) => setDocTitle(e.target.value)}
-                    disabled={docSubmitting}
-                    required
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="doc-cat" className="field-label">
-                    Kategori
-                  </label>
-                  {isProduction ? (
-                    <select
-                      id="doc-cat"
-                      className="select"
-                      value={prodDocCategory}
-                      onChange={(e) =>
-                        setProdDocCategory(e.target.value as DocumentCategory)
-                      }
-                      disabled={docSubmitting}
-                    >
-                      {DOCUMENT_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {DOCUMENT_CATEGORY_LABELS[cat]}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      id="doc-cat"
-                      className="select"
-                      value={docCategory}
-                      onChange={(e) =>
-                        setDocCategory(e.target.value as DemoDocumentCategory)
-                      }
-                    >
-                      <option value="Proposal">Proposal</option>
-                      <option value="Surat">Surat</option>
-                      <option value="Notulen">Notulen</option>
-                      <option value="LPJ">LPJ</option>
-                    </select>
-                  )}
-                </div>
-                <div className="field-group">
-                  <label htmlFor="doc-vis" className="field-label">
-                    Visibilitas
-                  </label>
-                  {isProduction ? (
-                    <select
-                      id="doc-vis"
-                      className="select"
-                      value={prodDocVisibility}
-                      onChange={(e) =>
-                        setProdDocVisibility(
-                          e.target.value as DocumentVisibility
-                        )
-                      }
-                      disabled={docSubmitting}
-                    >
-                      {DOCUMENT_VISIBILITIES.map((vis) => (
-                        <option key={vis} value={vis}>
-                          {DOCUMENT_VISIBILITY_LABELS[vis]}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      id="doc-vis"
-                      className="select"
-                      value={docVisibility}
-                      onChange={(e) =>
-                        setDocVisibility(
-                          e.target.value as DemoDocumentLink["visibility"]
-                        )
-                      }
-                    >
-                      <option value="Seluruh Panitia">Seluruh Panitia</option>
-                      <option value="Pengurus & Koordinator">
-                        Pengurus &amp; Koordinator
-                      </option>
-                      <option value="Internal Organisasi">
-                        Internal Organisasi
-                      </option>
-                    </select>
-                  )}
-                </div>
-                <div className="field-group inline-form-full">
-                  <label htmlFor="doc-url" className="field-label">
-                    Tautan Eksternal (Google Drive / Docs)
-                  </label>
-                  <input
-                    id="doc-url"
-                    type="url"
-                    className="input"
-                    placeholder="https://drive.google.com/..."
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    disabled={docSubmitting}
-                    required
-                  />
-                </div>
-                {isProduction ? (
-                  <div className="field-group inline-form-full">
-                    <label htmlFor="doc-notes" className="field-label">
-                      Catatan Versi (Opsional)
-                    </label>
-                    <input
-                      id="doc-notes"
-                      type="text"
-                      className="input"
-                      placeholder="Contoh: Revisi final siap tanda tangan"
-                      value={docNotes}
-                      onChange={(e) => setDocNotes(e.target.value)}
-                      disabled={docSubmitting}
-                    />
-                  </div>
-                ) : null}
-                <div className="inline-form-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={docSubmitting}
-                    onClick={() => setShowAddDoc(false)}
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn btn-primary btn-sm"
-                    disabled={docSubmitting}
-                  >
-                    {docSubmitting ? "Menyimpan..." : "Simpan Tautan"}
-                  </button>
-                </div>
-              </form>
-            ) : null}
-
-            {activity.documents.length === 0 ? (
-              <div className="empty-state">
-                <h3 className="empty-title">Belum ada tautan dokumen</h3>
-                <p className="empty-desc">
-                  Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia.
-                </p>
-              </div>
-            ) : (
-              <div>
-                {activity.documents.map((doc) => {
-                  const prodDoc = prodDocumentById.get(doc.id);
-                  const visibilityLabel = prodDoc
-                    ? DOCUMENT_VISIBILITY_LABELS[prodDoc.visibility]
-                    : doc.visibility;
-                  return (
-                    <div key={doc.id} className="doc-row">
-                      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                          <DocumentCategoryBadge category={doc.category} />
-                          <span style={{ fontSize: "0.875rem", fontWeight: 550 }}>
-                            {doc.title}
-                          </span>
-                        </div>
-                        <span className="deadline-meta tabular-nums">
-                          Akses: {visibilityLabel} · Diperbarui {formatIndonesianDate(doc.updatedAt)}
-                        </span>
-                        {prodDoc?.notes ? (
-                          <span style={{ fontSize: "0.76rem", color: "var(--ink-secondary)" }}>
-                            {prodDoc.notes}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                        <a
-                          href={doc.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="doc-link"
-                        >
-                          <span>Buka Tautan</span>
-                          <ExternalLinkIcon size={13} />
-                        </a>
-                        {isProduction && prodDoc?.canDelete ? (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Hapus tautan dokumen"
-                            aria-label={`Hapus tautan ${doc.title}`}
-                            disabled={deletingDocId === doc.id}
-                            onClick={() => void handleDeleteDocument(doc.id)}
+                        <div className="task-right">
+                          <label
+                            htmlFor={`task-status-${task.id}`}
+                            className="sr-only"
                           >
-                            <TrashIcon size={14} />
-                          </button>
-                        ) : null}
+                            Status tugas {task.title}
+                          </label>
+                          <select
+                            id={`task-status-${task.id}`}
+                            className="select task-status-select"
+                            value={task.status}
+                            disabled={!canEdit || isArchived || taskBusy}
+                            onChange={(e) =>
+                              void handleTaskStatusChange(
+                                task.id,
+                                e.target.value as DemoTaskStatus
+                              )
+                            }
+                          >
+                            <option value="todo">Belum Mulai</option>
+                            <option value="in_progress">Berjalan</option>
+                            <option value="done">Selesai</option>
+                            <option value="cancelled">Dibatalkan</option>
+                          </select>
+
+                          {canEdit && !isArchived ? (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              aria-label={`Ubah rincian tugas ${task.title}`}
+                              title="Ubah tugas"
+                              onClick={() => {
+                                if (isEditingThis) {
+                                  setEditingTaskId(null);
+                                  return;
+                                }
+                                closeAllInlineEditors();
+                                setEditingTaskId(task.id);
+                                setEditTaskTitle(task.title);
+                                setEditTaskDivisionId(task.divisionId);
+                                setEditTaskAssignee(task.assigneeName);
+                                setEditTaskDueDate(task.dueDate);
+                                setTaskActionError(null);
+                              }}
+                            >
+                              <EditIcon size={14} />
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
+
+                      {isEditingThis && canEdit ? (
+                        <form
+                          className="inline-edit-box"
+                          onSubmit={(e) => void handleSaveTaskEdit(e, task.id)}
+                          noValidate
+                        >
+                          <div className="field-group inline-form-full">
+                            <label
+                              htmlFor={`edit-task-title-${task.id}`}
+                              className="field-label"
+                            >
+                              Ubah Nama Tugas
+                            </label>
+                            <input
+                              id={`edit-task-title-${task.id}`}
+                              type="text"
+                              className="input"
+                              value={editTaskTitle}
+                              onChange={(e) => setEditTaskTitle(e.target.value)}
+                              disabled={editTaskSubmitting}
+                              required
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label
+                              htmlFor={`edit-task-div-${task.id}`}
+                              className="field-label"
+                            >
+                              Divisi
+                            </label>
+                            <select
+                              id={`edit-task-div-${task.id}`}
+                              className="select"
+                              value={editTaskDivisionId}
+                              onChange={(e) =>
+                                setEditTaskDivisionId(e.target.value)
+                              }
+                              disabled={editTaskSubmitting}
+                            >
+                              {activity.divisions.map((div) => (
+                                <option key={div.id} value={div.id}>
+                                  {div.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field-group">
+                            <label
+                              htmlFor={`edit-task-pic-${task.id}`}
+                              className="field-label"
+                            >
+                              Penanggung Jawab (PIC)
+                            </label>
+                            <input
+                              id={`edit-task-pic-${task.id}`}
+                              type="text"
+                              list="member-name-suggestions"
+                              className="input"
+                              value={editTaskAssignee}
+                              onChange={(e) =>
+                                setEditTaskAssignee(e.target.value)
+                              }
+                              disabled={editTaskSubmitting}
+                              required
+                            />
+                          </div>
+                          <div className="field-group">
+                            <label
+                              htmlFor={`edit-task-due-${task.id}`}
+                              className="field-label"
+                            >
+                              Tenggat
+                            </label>
+                            <input
+                              id={`edit-task-due-${task.id}`}
+                              type="date"
+                              className="input tabular-nums"
+                              value={editTaskDueDate}
+                              onChange={(e) =>
+                                setEditTaskDueDate(e.target.value)
+                              }
+                              disabled={editTaskSubmitting}
+                              required
+                            />
+                          </div>
+                          <div className="inline-form-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={editTaskSubmitting}
+                              onClick={() => setEditingTaskId(null)}
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              className="btn btn-primary btn-sm"
+                              disabled={editTaskSubmitting}
+                            >
+                              {editTaskSubmitting
+                                ? "Menyimpan..."
+                                : "Simpan Perubahan"}
+                            </button>
+                          </div>
+                        </form>
+                      ) : null}
                     </div>
                   );
                 })}
               </div>
             )}
           </section>
-        </div>
 
-        <div className="stack-col">
           <section className="panel" aria-labelledby="divisions-heading">
             <div className="panel-header">
               <div>
@@ -1349,15 +1735,17 @@ export default function KegiatanDetailPage() {
                   Divisi Kepanitiaan
                 </h2>
                 <p className="panel-subtitle">
-                  Klik divisi untuk menyaring daftar tugas di samping.
+                  Pilih divisi untuk menyaring daftar tugas.
                 </p>
               </div>
-              {isProduction && canEdit ? (
+              {canEdit ? (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    setShowAddDivision((prev) => !prev);
+                    const nextOpen = !showAddDivision;
+                    closeAllInlineEditors();
+                    setShowAddDivision(nextOpen);
                     setDivisionError(null);
                   }}
                 >
@@ -1368,22 +1756,15 @@ export default function KegiatanDetailPage() {
             </div>
 
             {divisionError ? (
-              <div
-                className="detail-banner"
-                role="alert"
-                style={{
-                  margin: "12px 18px 0 18px",
-                  borderColor: "var(--status-danger-border)",
-                  backgroundColor: "var(--status-danger-bg)",
-                  color: "var(--status-danger-text)",
-                }}
-              >
-                <AlertIcon size={15} style={{ flexShrink: 0 }} />
-                <span>{divisionError}</span>
+              <div style={{ padding: "12px 18px 0" }}>
+                <div className="info-callout danger" role="alert">
+                  <AlertIcon size={15} style={{ flexShrink: 0 }} />
+                  <span>{divisionError}</span>
+                </div>
               </div>
             ) : null}
 
-            {isProduction && showAddDivision && canEdit ? (
+            {showAddDivision && canEdit ? (
               <form
                 className="inline-form"
                 onSubmit={(e) => void handleAddDivision(e)}
@@ -1404,20 +1785,23 @@ export default function KegiatanDetailPage() {
                     required
                   />
                 </div>
-                <div className="field-group inline-form-full">
-                  <label htmlFor="new-div-coord" className="field-label">
-                    Koordinator (Opsional)
-                  </label>
-                  <input
-                    id="new-div-coord"
-                    type="text"
-                    className="input"
-                    placeholder="Contoh: Sinta Dewi"
-                    value={divisionCoordinator}
-                    onChange={(e) => setDivisionCoordinator(e.target.value)}
-                    disabled={divisionSubmitting}
-                  />
-                </div>
+                {isProduction ? (
+                  <div className="field-group inline-form-full">
+                    <label htmlFor="new-div-coord" className="field-label">
+                      Koordinator (Opsional)
+                    </label>
+                    <input
+                      id="new-div-coord"
+                      type="text"
+                      list="member-name-suggestions"
+                      className="input"
+                      placeholder="Contoh: Sinta Dewi"
+                      value={divisionCoordinator}
+                      onChange={(e) => setDivisionCoordinator(e.target.value)}
+                      disabled={divisionSubmitting}
+                    />
+                  </div>
+                ) : null}
                 <div className="inline-form-actions">
                   <button
                     type="button"
@@ -1443,15 +1827,15 @@ export default function KegiatanDetailPage() {
                 <h3 className="empty-title">Belum ada divisi kustom</h3>
                 <p className="empty-desc">
                   {canEdit
-                    ? "Tambahkan divisi kepanitiaan (misalnya Acara, Humas, Logistik) untuk mulai mengelola tugas dan Event Health."
-                    : "Belum ada divisi kustom yang dikonfigurasi pada kegiatan ini."}
+                    ? "Tambahkan divisi kepanitiaan (misalnya Acara, Humas, Logistik) untuk mulai mengelola tugas."
+                    : "Belum ada divisi yang dikonfigurasi pada kegiatan ini."}
                 </p>
               </div>
             ) : (
               <div>
                 {activity.divisions.map((division) => {
                   const divTasks = activity.tasks.filter(
-                    (task) => task.divisionId === division.id,
+                    (task) => task.divisionId === division.id
                   );
                   const divHealth = calculateEventHealth(divTasks, referenceDate, {
                     isArchived,
@@ -1463,78 +1847,183 @@ export default function KegiatanDetailPage() {
                       ? memberMap.get(division.coordinatorMemberId)?.name
                       : null;
                   const isSelected = selectedDivisionId === division.id;
+                  const isEditingThis = editingDivisionId === division.id;
+                  const canDeleteDiv = isProduction
+                    ? Boolean(prodDiv?.canDelete)
+                    : canEdit &&
+                      activity.divisions.length > 1 &&
+                      divTasks.length === 0;
 
                   return (
-                    <div
-                      key={division.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "stretch",
-                        borderBottom: "1px solid var(--border-subtle)",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className={`division-item ${isSelected ? "selected" : ""}`}
-                        style={{ borderBottom: "none", flex: 1 }}
-                        onClick={() =>
-                          setSelectedDivisionId((prev) =>
-                            prev === division.id ? "all" : division.id,
-                          )
-                        }
-                        aria-pressed={isSelected}
+                    <div key={division.id}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "stretch",
+                          borderBottom: "1px solid var(--border-subtle)",
+                        }}
                       >
-                        <div className="division-top">
-                          <span className="division-name">{division.name}</span>
-                          <span className="progress-percent tabular-nums" style={{ fontSize: "0.75rem" }}>
-                            {divHealth.completionPercentage === null
-                              ? "—"
-                              : `${divHealth.completionPercentage}%`}
-                          </span>
-                        </div>
-                        <div className="division-meta">
-                          Koordinator: {coordinatorName || "Belum ditetapkan"} ·{" "}
-                          <span className="tabular-nums">
-                            {!isProduction ? `${division.memberIds.length} anggota · ` : ""}
-                            {divHealth.completedCount}/{divHealth.nonCancelledCount} tugas
-                          </span>
-                        </div>
-                        <div className="progress-track">
-                          <div
-                            className={`progress-fill ${
-                              divHealth.warningState === "needs_attention"
-                                ? "warn"
-                                : isArchived
-                                  ? "archive"
-                                  : ""
-                            }`}
-                            style={{ width: `${divHealth.completionPercentage ?? 0}%` }}
-                          />
-                        </div>
-                      </button>
-
-                      {isProduction && prodDiv?.canDelete ? (
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            paddingRight: 12,
-                            backgroundColor: isSelected
-                              ? "var(--accent-forest-soft)"
-                              : "transparent",
-                          }}
+                        <button
+                          type="button"
+                          className={`division-item ${isSelected ? "selected" : ""}`}
+                          style={{ borderBottom: "none", flex: 1 }}
+                          onClick={() => handleSelectDivision(division.id)}
+                          aria-pressed={isSelected}
                         >
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="Hapus divisi kosong"
-                            aria-label={`Hapus divisi ${division.name}`}
-                            disabled={deletingDivisionId === division.id}
-                            onClick={() => void handleDeleteDivision(division.id)}
+                          <div className="division-top">
+                            <span className="division-name">{division.name}</span>
+                            <span
+                              className="progress-percent tabular-nums"
+                              style={{ fontSize: "0.75rem" }}
+                            >
+                              {divHealth.completionPercentage === null
+                                ? "—"
+                                : `${divHealth.completionPercentage}%`}
+                            </span>
+                          </div>
+                          <div className="division-meta">
+                            Koordinator: {coordinatorName || "Belum ditetapkan"} ·{" "}
+                            <span className="tabular-nums">
+                              {!isProduction
+                                ? `${division.memberIds.length} anggota · `
+                                : ""}
+                              {divHealth.completedCount}/
+                              {divHealth.nonCancelledCount} tugas
+                            </span>
+                          </div>
+                          <div className="progress-track">
+                            <div
+                              className={`progress-fill ${
+                                divHealth.warningState === "needs_attention"
+                                  ? "warn"
+                                  : isArchived
+                                    ? "archive"
+                                    : ""
+                              }`}
+                              style={{
+                                width: `${divHealth.completionPercentage ?? 0}%`,
+                              }}
+                            />
+                          </div>
+                        </button>
+
+                        {canEdit && !isArchived ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 2,
+                              paddingRight: 10,
+                              backgroundColor: isSelected
+                                ? "var(--accent-forest-soft)"
+                                : "transparent",
+                            }}
                           >
-                            <TrashIcon size={14} />
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="Ubah divisi"
+                              aria-label={`Ubah divisi ${division.name}`}
+                              onClick={() => {
+                                if (isEditingThis) {
+                                  setEditingDivisionId(null);
+                                  return;
+                                }
+                                closeAllInlineEditors();
+                                setEditingDivisionId(division.id);
+                                setEditDivName(division.name);
+                                setEditDivCoordinator(coordinatorName ?? "");
+                                setDivisionError(null);
+                              }}
+                            >
+                              <EditIcon size={14} />
+                            </button>
+                            {canDeleteDiv ? (
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-danger"
+                                title="Hapus divisi kosong"
+                                aria-label={`Hapus divisi ${division.name}`}
+                                onClick={() => {
+                                  setConfirmError(null);
+                                  setConfirmState({
+                                    kind: "division",
+                                    id: division.id,
+                                    title: division.name,
+                                  });
+                                }}
+                              >
+                                <TrashIcon size={14} />
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {isEditingThis && canEdit ? (
+                        <form
+                          className="inline-edit-box"
+                          onSubmit={(e) =>
+                            void handleSaveDivisionEdit(e, division.id)
+                          }
+                          noValidate
+                        >
+                          <div className="field-group inline-form-full">
+                            <label
+                              htmlFor={`edit-div-name-${division.id}`}
+                              className="field-label"
+                            >
+                              Nama Divisi
+                            </label>
+                            <input
+                              id={`edit-div-name-${division.id}`}
+                              type="text"
+                              className="input"
+                              value={editDivName}
+                              onChange={(e) => setEditDivName(e.target.value)}
+                              disabled={editDivSubmitting}
+                              required
+                            />
+                          </div>
+                          {isProduction ? (
+                            <div className="field-group inline-form-full">
+                              <label
+                                htmlFor={`edit-div-coord-${division.id}`}
+                                className="field-label"
+                              >
+                                Koordinator (Opsional)
+                              </label>
+                              <input
+                                id={`edit-div-coord-${division.id}`}
+                                type="text"
+                                list="member-name-suggestions"
+                                className="input"
+                                value={editDivCoordinator}
+                                onChange={(e) =>
+                                  setEditDivCoordinator(e.target.value)
+                                }
+                                disabled={editDivSubmitting}
+                              />
+                            </div>
+                          ) : null}
+                          <div className="inline-form-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={editDivSubmitting}
+                              onClick={() => setEditingDivisionId(null)}
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              className="btn btn-primary btn-sm"
+                              disabled={editDivSubmitting}
+                            >
+                              {editDivSubmitting ? "Menyimpan..." : "Simpan"}
+                            </button>
+                          </div>
+                        </form>
                       ) : null}
                     </div>
                   );
@@ -1542,88 +2031,627 @@ export default function KegiatanDetailPage() {
               </div>
             )}
           </section>
+        </div>
+      ) : null}
 
-          <section className="panel" aria-labelledby="members-heading">
-            <div className="panel-header">
-              <div>
-                <h2 id="members-heading" className="panel-title">
-                  Susunan Kepanitiaan
-                  {!isProduction ? (
-                    <>
-                      {" "}
-                      <span className="tabular-nums" style={{ color: "var(--ink-muted)", fontWeight: 500 }}>
-                        ({committeeMembers.length})
-                      </span>
-                    </>
-                  ) : null}
-                </h2>
-                <p className="panel-subtitle">
-                  {isProduction
-                    ? "Modul penugasan anggota per kegiatan belum tersedia pada tahap ini."
-                    : "Panitia eksternal hanya memiliki akses pada kegiatan yang diundang."}
-                </p>
-              </div>
+      {activeTab === "documents" ? (
+        <section className="panel" aria-labelledby="docs-heading">
+          <div className="panel-header">
+            <div>
+              <h2 id="docs-heading" className="panel-title">
+                Cloud Document Kegiatan
+              </h2>
+              <p className="panel-subtitle">
+                Tautkan berkas Google Drive, Docs, atau Notion (Proposal, Surat, Notulen, LPJ) agar tersusun rapi.
+              </p>
             </div>
+            {canEdit ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const nextOpen = !showAddDoc;
+                  closeAllInlineEditors();
+                  setShowAddDoc(nextOpen);
+                  setDocError(null);
+                }}
+              >
+                <PlusIcon size={14} />
+                <span>{showAddDoc ? "Tutup Form" : "Tambah Tautan"}</span>
+              </button>
+            ) : null}
+          </div>
 
-            {committeeMembers.length === 0 ? (
-              <div className="empty-state">
-                <h3 className="empty-title">
-                  {isProduction
-                    ? "Penugasan kepanitiaan belum aktif"
-                    : "Belum ada anggota tertaut"}
-                </h3>
-                <p className="empty-desc">
-                  {isProduction
-                    ? "Undangan koordinator, anggota internal, dan panitia eksternal per kegiatan akan tersedia pada milestone berikutnya."
-                    : "Kegiatan baru ini belum memiliki anggota kepanitiaan contoh yang ditugaskan."}
-                </p>
+          {showAddDoc && canEdit ? (
+            <form
+              className="inline-form"
+              onSubmit={(e) => void handleAddDocument(e)}
+              noValidate
+            >
+              {docError ? (
+                <div className="inline-form-full field-error" role="alert">
+                  {docError}
+                </div>
+              ) : null}
+              <div className="field-group inline-form-full">
+                <label htmlFor="doc-title" className="field-label">
+                  Judul Dokumen
+                </label>
+                <input
+                  id="doc-title"
+                  type="text"
+                  className="input"
+                  placeholder="Contoh: Notulen Rapat Pleno Divisi Acara"
+                  value={docTitle}
+                  onChange={(e) => setDocTitle(e.target.value)}
+                  disabled={docSubmitting}
+                  required
+                />
               </div>
-            ) : (
-              <div>
-                {committeeMembers.map((member) => {
-                  const memberDivisions = activity.divisions
-                    .filter(
-                      (div) =>
-                        div.coordinatorMemberId === member.id ||
-                        div.memberIds.includes(member.id),
-                    )
-                    .map((div) => div.name);
+              <div className="field-group">
+                <label htmlFor="doc-cat" className="field-label">
+                  Kategori
+                </label>
+                {isProduction ? (
+                  <select
+                    id="doc-cat"
+                    className="select"
+                    value={prodDocCategory}
+                    onChange={(e) =>
+                      setProdDocCategory(e.target.value as DocumentCategory)
+                    }
+                    disabled={docSubmitting}
+                  >
+                    {DOCUMENT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {DOCUMENT_CATEGORY_LABELS[cat]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    id="doc-cat"
+                    className="select"
+                    value={docCategory}
+                    onChange={(e) =>
+                      setDocCategory(e.target.value as DemoDocumentCategory)
+                    }
+                  >
+                    <option value="Proposal">Proposal</option>
+                    <option value="Surat">Surat</option>
+                    <option value="Notulen">Notulen</option>
+                    <option value="LPJ">LPJ</option>
+                  </select>
+                )}
+              </div>
+              <div className="field-group">
+                <label htmlFor="doc-vis" className="field-label">
+                  Visibilitas
+                </label>
+                {isProduction ? (
+                  <select
+                    id="doc-vis"
+                    className="select"
+                    value={prodDocVisibility}
+                    onChange={(e) =>
+                      setProdDocVisibility(
+                        e.target.value as DocumentVisibility
+                      )
+                    }
+                    disabled={docSubmitting}
+                  >
+                    {DOCUMENT_VISIBILITIES.map((vis) => (
+                      <option key={vis} value={vis}>
+                        {DOCUMENT_VISIBILITY_LABELS[vis]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    id="doc-vis"
+                    className="select"
+                    value={docVisibility}
+                    onChange={(e) =>
+                      setDocVisibility(
+                        e.target.value as DemoDocumentLink["visibility"]
+                      )
+                    }
+                  >
+                    <option value="Seluruh Panitia">Seluruh Panitia</option>
+                    <option value="Pengurus & Koordinator">
+                      Pengurus &amp; Koordinator
+                    </option>
+                    <option value="Internal Organisasi">
+                      Internal Organisasi
+                    </option>
+                  </select>
+                )}
+              </div>
+              <div className="field-group inline-form-full">
+                <label htmlFor="doc-url" className="field-label">
+                  Tautan Eksternal (Google Drive / Docs)
+                </label>
+                <input
+                  id="doc-url"
+                  type="url"
+                  className="input"
+                  placeholder="https://drive.google.com/..."
+                  value={docUrl}
+                  onChange={(e) => setDocUrl(e.target.value)}
+                  disabled={docSubmitting}
+                  required
+                />
+              </div>
+              {isProduction ? (
+                <div className="field-group inline-form-full">
+                  <label htmlFor="doc-notes" className="field-label">
+                    Catatan Versi (Opsional)
+                  </label>
+                  <input
+                    id="doc-notes"
+                    type="text"
+                    className="input"
+                    placeholder="Contoh: Revisi final siap tanda tangan"
+                    value={docNotes}
+                    onChange={(e) => setDocNotes(e.target.value)}
+                    disabled={docSubmitting}
+                  />
+                </div>
+              ) : null}
+              <div className="inline-form-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={docSubmitting}
+                  onClick={() => setShowAddDoc(false)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={docSubmitting}
+                >
+                  {docSubmitting ? "Menyimpan..." : "Simpan Tautan"}
+                </button>
+              </div>
+            </form>
+          ) : null}
 
-                  return (
-                    <div key={member.id} className="member-row">
-                      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
-                        <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>
-                          {member.name}
-                        </span>
-                        <span className="deadline-meta">
-                          {memberDivisions.length > 0
-                            ? memberDivisions.join(", ")
-                            : member.department}
-                        </span>
-                        {member.isExternal ? (
+          {activity.documents.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-title">Belum ada tautan dokumen</h3>
+              <p className="empty-desc">
+                Hubungkan tautan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan seluruh panitia.
+              </p>
+            </div>
+          ) : (
+            <div>
+              {activity.documents.map((doc) => {
+                const prodDoc = prodDocumentById.get(doc.id);
+                const visibilityLabel = prodDoc
+                  ? DOCUMENT_VISIBILITY_LABELS[prodDoc.visibility]
+                  : doc.visibility;
+                const host = extractDomainHost(doc.url);
+                const isEditingThis = editingDocId === doc.id;
+                const canDeleteDoc = isProduction
+                  ? Boolean(prodDoc?.canDelete)
+                  : canEdit && !isArchived;
+
+                return (
+                  <div key={doc.id}>
+                    <div className="doc-row">
+                      <div
+                        style={{
+                          minWidth: 0,
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 5,
+                          flex: 1,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "baseline",
+                            gap: 8,
+                            flexWrap: "wrap",
+                          }}
+                        >
                           <span
                             style={{
-                              fontSize: "0.75rem",
-                              color: "var(--status-warn-text)",
+                              fontSize: "0.9rem",
+                              fontWeight: 600,
+                              color: "var(--ink-primary)",
                             }}
                           >
-                            Isolasi akses: hanya kegiatan ini
+                            {doc.title}
+                          </span>
+                          {host ? <span className="doc-domain">{host}</span> : null}
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <DocumentCategoryBadge category={doc.category} />
+                          <span className="badge badge-neutral">
+                            {visibilityLabel}
+                          </span>
+                          <span className="deadline-meta tabular-nums">
+                            Diperbarui {formatIndonesianDate(doc.updatedAt)}
+                          </span>
+                        </div>
+                        {prodDoc?.notes ? (
+                          <span
+                            style={{
+                              fontSize: "0.78rem",
+                              color: "var(--ink-secondary)",
+                            }}
+                          >
+                            {prodDoc.notes}
                           </span>
                         ) : null}
                       </div>
-                      <span
-                        className={`badge ${member.isExternal ? "badge-warn" : "badge-archive"}`}
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          flexShrink: 0,
+                        }}
                       >
-                        {member.role}
-                      </span>
+                        <a
+                          href={doc.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <span>Buka</span>
+                          <ExternalLinkIcon size={13} />
+                        </a>
+                        {canEdit && !isArchived ? (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Ubah tautan dokumen"
+                            aria-label={`Ubah tautan ${doc.title}`}
+                            onClick={() => {
+                              if (isEditingThis) {
+                                setEditingDocId(null);
+                                return;
+                              }
+                              closeAllInlineEditors();
+                              setEditingDocId(doc.id);
+                              setEditDocTitle(doc.title);
+                              setEditDocUrl(doc.url);
+                              setEditDocCategory(doc.category);
+                              setEditDocVisibility(doc.visibility);
+                              if (prodDoc) {
+                                setEditProdDocCategory(prodDoc.category);
+                                setEditProdDocVisibility(prodDoc.visibility);
+                                setEditDocNotes(prodDoc.notes ?? "");
+                              }
+                              setDocError(null);
+                            }}
+                          >
+                            <EditIcon size={14} />
+                          </button>
+                        ) : null}
+                        {canDeleteDoc ? (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-danger"
+                            title="Hapus tautan dokumen"
+                            aria-label={`Hapus tautan ${doc.title}`}
+                            onClick={() => {
+                              setConfirmError(null);
+                              setConfirmState({
+                                kind: "document",
+                                id: doc.id,
+                                title: doc.title,
+                              });
+                            }}
+                          >
+                            <TrashIcon size={14} />
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
-      </div>
+
+                    {isEditingThis && canEdit ? (
+                      <form
+                        className="inline-edit-box"
+                        onSubmit={(e) => void handleSaveDocEdit(e, doc.id)}
+                        noValidate
+                      >
+                        {docError ? (
+                          <div className="inline-form-full field-error" role="alert">
+                            {docError}
+                          </div>
+                        ) : null}
+                        <div className="field-group inline-form-full">
+                          <label
+                            htmlFor={`edit-doc-title-${doc.id}`}
+                            className="field-label"
+                          >
+                            Judul Dokumen
+                          </label>
+                          <input
+                            id={`edit-doc-title-${doc.id}`}
+                            type="text"
+                            className="input"
+                            value={editDocTitle}
+                            onChange={(e) => setEditDocTitle(e.target.value)}
+                            disabled={editDocSubmitting}
+                            required
+                          />
+                        </div>
+                        <div className="field-group">
+                          <label
+                            htmlFor={`edit-doc-cat-${doc.id}`}
+                            className="field-label"
+                          >
+                            Kategori
+                          </label>
+                          {isProduction ? (
+                            <select
+                              id={`edit-doc-cat-${doc.id}`}
+                              className="select"
+                              value={editProdDocCategory}
+                              onChange={(e) =>
+                                setEditProdDocCategory(
+                                  e.target.value as DocumentCategory
+                                )
+                              }
+                              disabled={editDocSubmitting}
+                            >
+                              {DOCUMENT_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {DOCUMENT_CATEGORY_LABELS[cat]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <select
+                              id={`edit-doc-cat-${doc.id}`}
+                              className="select"
+                              value={editDocCategory}
+                              onChange={(e) =>
+                                setEditDocCategory(
+                                  e.target.value as DemoDocumentCategory
+                                )
+                              }
+                            >
+                              <option value="Proposal">Proposal</option>
+                              <option value="Surat">Surat</option>
+                              <option value="Notulen">Notulen</option>
+                              <option value="LPJ">LPJ</option>
+                            </select>
+                          )}
+                        </div>
+                        <div className="field-group">
+                          <label
+                            htmlFor={`edit-doc-vis-${doc.id}`}
+                            className="field-label"
+                          >
+                            Visibilitas
+                          </label>
+                          {isProduction ? (
+                            <select
+                              id={`edit-doc-vis-${doc.id}`}
+                              className="select"
+                              value={editProdDocVisibility}
+                              onChange={(e) =>
+                                setEditProdDocVisibility(
+                                  e.target.value as DocumentVisibility
+                                )
+                              }
+                              disabled={editDocSubmitting}
+                            >
+                              {DOCUMENT_VISIBILITIES.map((vis) => (
+                                <option key={vis} value={vis}>
+                                  {DOCUMENT_VISIBILITY_LABELS[vis]}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <select
+                              id={`edit-doc-vis-${doc.id}`}
+                              className="select"
+                              value={editDocVisibility}
+                              onChange={(e) =>
+                                setEditDocVisibility(
+                                  e.target.value as DemoDocumentLink["visibility"]
+                                )
+                              }
+                            >
+                              <option value="Seluruh Panitia">
+                                Seluruh Panitia
+                              </option>
+                              <option value="Pengurus & Koordinator">
+                                Pengurus &amp; Koordinator
+                              </option>
+                              <option value="Internal Organisasi">
+                                Internal Organisasi
+                              </option>
+                            </select>
+                          )}
+                        </div>
+                        <div className="field-group inline-form-full">
+                          <label
+                            htmlFor={`edit-doc-url-${doc.id}`}
+                            className="field-label"
+                          >
+                            Tautan Eksternal
+                          </label>
+                          <input
+                            id={`edit-doc-url-${doc.id}`}
+                            type="url"
+                            className="input"
+                            value={editDocUrl}
+                            onChange={(e) => setEditDocUrl(e.target.value)}
+                            disabled={editDocSubmitting}
+                            required
+                          />
+                        </div>
+                        {isProduction ? (
+                          <div className="field-group inline-form-full">
+                            <label
+                              htmlFor={`edit-doc-notes-${doc.id}`}
+                              className="field-label"
+                            >
+                              Catatan Versi (Opsional)
+                            </label>
+                            <input
+                              id={`edit-doc-notes-${doc.id}`}
+                              type="text"
+                              className="input"
+                              value={editDocNotes}
+                              onChange={(e) => setEditDocNotes(e.target.value)}
+                              disabled={editDocSubmitting}
+                            />
+                          </div>
+                        ) : null}
+                        <div className="inline-form-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={editDocSubmitting}
+                            onClick={() => setEditingDocId(null)}
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            className="btn btn-primary btn-sm"
+                            disabled={editDocSubmitting}
+                          >
+                            {editDocSubmitting
+                              ? "Menyimpan..."
+                              : "Simpan Perubahan"}
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "committee" ? (
+        <section className="panel" aria-labelledby="members-heading">
+          <div className="panel-header">
+            <div>
+              <h2 id="members-heading" className="panel-title">
+                Susunan Kepanitiaan
+                {!isProduction ? (
+                  <>
+                    {" "}
+                    <span
+                      className="tabular-nums"
+                      style={{ color: "var(--ink-muted)", fontWeight: 500 }}
+                    >
+                      ({committeeMembers.length})
+                    </span>
+                  </>
+                ) : null}
+              </h2>
+              <p className="panel-subtitle">
+                {isProduction
+                  ? "Keanggotaan dan peran dikelola terpusat melalui halaman Anggota & Peran ruang kerja."
+                  : "Panitia eksternal hanya memiliki akses pada kegiatan yang diundang."}
+              </p>
+            </div>
+            <Link
+              href={resolveHref("/anggota")}
+              className="btn btn-secondary btn-sm"
+            >
+              Kelola Anggota Ruang Kerja
+            </Link>
+          </div>
+
+          {committeeMembers.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-title">
+                {isProduction
+                  ? "Daftar anggota ruang kerja"
+                  : "Belum ada anggota tertaut"}
+              </h3>
+              <p className="empty-desc">
+                {isProduction
+                  ? "Buka halaman Anggota & Peran untuk mengundang pengurus, mengatur peran, atau meninjau anggota aktif ruang kerja ini."
+                  : "Kegiatan ini belum memiliki anggota kepanitiaan contoh yang ditugaskan."}
+              </p>
+              {isProduction ? (
+                <Link
+                  href={resolveHref("/anggota")}
+                  className="btn btn-primary btn-sm"
+                  style={{ marginTop: 6 }}
+                >
+                  Buka Anggota &amp; Peran
+                </Link>
+              ) : null}
+            </div>
+          ) : (
+            <div>
+              {committeeMembers.map((member) => {
+                const memberDivisions = activity.divisions
+                  .filter(
+                    (div) =>
+                      div.coordinatorMemberId === member.id ||
+                      div.memberIds.includes(member.id)
+                  )
+                  .map((div) => div.name);
+
+                return (
+                  <div key={member.id} className="member-row">
+                    <div
+                      style={{
+                        minWidth: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 3,
+                      }}
+                    >
+                      <span style={{ fontSize: "0.875rem", fontWeight: 600 }}>
+                        {member.name}
+                      </span>
+                      <span className="deadline-meta">
+                        {memberDivisions.length > 0
+                          ? memberDivisions.join(", ")
+                          : member.department}
+                      </span>
+                      {member.isExternal ? (
+                        <span
+                          style={{
+                            fontSize: "0.75rem",
+                            color: "var(--status-warn-text)",
+                          }}
+                        >
+                          Isolasi akses: hanya kegiatan ini
+                        </span>
+                      ) : null}
+                    </div>
+                    <span
+                      className={`badge ${member.isExternal ? "badge-warn" : "badge-archive"}`}
+                    >
+                      {member.role}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <ActivityFormModal
         isOpen={editOpen && canEdit}
@@ -1644,19 +2672,73 @@ export default function KegiatanDetailPage() {
         }}
       />
 
-      {isProduction ? (
-        <ArchiveActivityDialog
-          activity={archiveOpen && canArchive ? activity : null}
-          onCancel={() => setArchiveOpen(false)}
-          onConfirm={async (id) => {
-            const res = await archiveActivity(id);
-            if (res.ok) {
-              await loadProductionDetail();
-            }
-            return res;
-          }}
-        />
-      ) : null}
+      <ArchiveActivityDialog
+        activity={
+          archiveOpen && canArchive
+            ? {
+                id: activity.id,
+                title: activity.title,
+                incompleteTasksCount,
+                overdueTasksCount: health.overdueIncompleteCount,
+              }
+            : null
+        }
+        onCancel={() => setArchiveOpen(false)}
+        onConfirm={async (id) => {
+          const res = await archiveActivity(id);
+          if (res.ok && isProduction) {
+            await loadProductionDetail();
+          }
+          return res;
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={
+          confirmState?.kind === "division"
+            ? "Hapus Divisi?"
+            : "Hapus Tautan Dokumen?"
+        }
+        description={
+          confirmState?.kind === "division"
+            ? `Divisi "${confirmState.title}" akan dihapus dari kegiatan ini. Tindakan ini tidak memengaruhi dokumen atau kegiatan lain.`
+            : `Tautan dokumen "${confirmState?.title ?? ""}" akan dihapus dari daftar Cloud Document kegiatan ini. Berkas asli di Google Drive Anda tetap aman.`
+        }
+        confirmLabel={
+          confirmState?.kind === "division" ? "Hapus Divisi" : "Hapus Tautan"
+        }
+        loading={confirmLoading}
+        error={confirmError}
+        onConfirm={() => void handleConfirmDelete()}
+        onClose={() => {
+          if (!confirmLoading) {
+            setConfirmState(null);
+            setConfirmError(null);
+          }
+        }}
+      />
     </AppShell>
+  );
+}
+
+export default function KegiatanDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell title="Memuat Kegiatan...">
+          <div className="panel">
+            <div className="skeleton-list">
+              <div className="skeleton-row">
+                <div className="skeleton-line lg w-60" />
+                <div className="skeleton-line w-80" />
+              </div>
+            </div>
+          </div>
+        </AppShell>
+      }
+    >
+      <KegiatanDetailContent />
+    </Suspense>
   );
 }

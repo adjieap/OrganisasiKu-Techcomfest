@@ -276,6 +276,159 @@ export function addDocumentLinkInWorkspace(
   };
 }
 
+export function updateTaskInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  taskId: string,
+  input: Partial<Pick<DemoTask, "title" | "divisionId" | "assigneeName" | "dueDate" | "status">>,
+): DemoWorkspaceData {
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      return {
+        ...activity,
+        tasks: activity.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          return {
+            ...task,
+            title: input.title !== undefined ? input.title.trim() : task.title,
+            divisionId: input.divisionId ?? task.divisionId,
+            assigneeName:
+              input.assigneeName !== undefined
+                ? input.assigneeName.trim()
+                : task.assigneeName,
+            dueDate: input.dueDate ?? task.dueDate,
+            status: input.status ?? task.status,
+          };
+        }),
+      };
+    }),
+  };
+}
+
+export function addDivisionInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  name: string,
+): DemoWorkspaceData {
+  const trimmed = name.trim();
+  if (!trimmed) return data;
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      const existingIds = new Set(activity.divisions.map((d) => d.id));
+      return {
+        ...activity,
+        divisions: [
+          ...activity.divisions,
+          {
+            id: createSlugId("div", trimmed, existingIds),
+            name: trimmed,
+            coordinatorMemberId: null,
+            memberIds: [],
+          },
+        ],
+      };
+    }),
+  };
+}
+
+export function updateDivisionInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  divisionId: string,
+  name: string,
+): DemoWorkspaceData {
+  const trimmed = name.trim();
+  if (!trimmed) return data;
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      return {
+        ...activity,
+        divisions: activity.divisions.map((division) =>
+          division.id === divisionId ? { ...division, name: trimmed } : division,
+        ),
+      };
+    }),
+  };
+}
+
+export function deleteDivisionInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  divisionId: string,
+): DemoWorkspaceData {
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      if (activity.divisions.length <= 1) return activity;
+      const hasTasks = activity.tasks.some((t) => t.divisionId === divisionId);
+      if (hasTasks) return activity;
+      return {
+        ...activity,
+        divisions: activity.divisions.filter((d) => d.id !== divisionId),
+      };
+    }),
+  };
+}
+
+export function updateDocumentLinkInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  documentId: string,
+  input: Partial<CreateDocumentLinkInput>,
+  updatedAt: string,
+): DemoWorkspaceData {
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      return {
+        ...activity,
+        documents: activity.documents.map((doc) => {
+          if (doc.id !== documentId) return doc;
+          return {
+            ...doc,
+            title: input.title !== undefined ? input.title.trim() : doc.title,
+            category: input.category ?? doc.category,
+            url: input.url !== undefined ? input.url.trim() : doc.url,
+            visibility: input.visibility ?? doc.visibility,
+            updatedAt,
+          };
+        }),
+      };
+    }),
+  };
+}
+
+export function deleteDocumentLinkInWorkspace(
+  data: DemoWorkspaceData,
+  activityId: string,
+  documentId: string,
+): DemoWorkspaceData {
+  return {
+    ...data,
+    activities: data.activities.map((activity) => {
+      if (activity.id !== activityId) return activity;
+      if (activity.status === "archived") return activity;
+      return {
+        ...activity,
+        documents: activity.documents.filter((doc) => doc.id !== documentId),
+      };
+    }),
+  };
+}
+
 export function isValidExternalHttpUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());

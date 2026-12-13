@@ -24,14 +24,29 @@ function WorkspaceSettingsForm({
   const [description, setDescription] = useState(workspace.description);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [savedNotice, setSavedNotice] = useState(false);
 
   const canEdit = workspace.canManageSettings;
+  const isDirty =
+    name !== workspace.name ||
+    activePeriod !== (workspace.activePeriod ?? "") ||
+    description !== workspace.description;
+
+  const handleReset = () => {
+    setName(workspace.name);
+    setActivePeriod(workspace.activePeriod ?? "");
+    setDescription(workspace.description);
+    setFieldErrors({});
+    setErrorMessage(null);
+    setSavedNotice(false);
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canEdit) return;
+    if (!canEdit || !isDirty) return;
     setErrorMessage(null);
+    setFieldErrors({});
     setSavedNotice(false);
 
     const parsed = updateWorkspaceSettingsSchema.safeParse({
@@ -40,6 +55,12 @@ function WorkspaceSettingsForm({
       activePeriod,
     });
     if (!parsed.success) {
+      const nextErrors: Record<string, string> = {};
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] ?? "form");
+        if (!nextErrors[key]) nextErrors[key] = issue.message;
+      }
+      setFieldErrors(nextErrors);
       setErrorMessage(
         parsed.error.issues[0]?.message ?? "Pengaturan ruang kerja tidak valid."
       );
@@ -88,31 +109,15 @@ function WorkspaceSettingsForm({
             ) : null}
 
             {errorMessage ? (
-              <div
-                className="detail-banner"
-                role="alert"
-                style={{
-                  borderColor: "var(--status-danger-border)",
-                  backgroundColor: "var(--status-danger-bg)",
-                  color: "var(--status-danger-text)",
-                }}
-              >
+              <div className="info-callout danger" role="alert">
                 <AlertIcon size={16} style={{ flexShrink: 0 }} />
                 <span>{errorMessage}</span>
               </div>
             ) : null}
 
             {savedNotice ? (
-              <div
-                className="detail-banner"
-                role="status"
-                style={{
-                  borderColor: "var(--status-ok-border)",
-                  backgroundColor: "var(--status-ok-bg)",
-                  color: "var(--status-ok-text)",
-                }}
-              >
-                Perubahan pengaturan ruang kerja berhasil disimpan.
+              <div className="info-callout ok" role="status">
+                <span>Perubahan pengaturan ruang kerja berhasil disimpan.</span>
               </div>
             ) : null}
 
@@ -125,10 +130,20 @@ function WorkspaceSettingsForm({
                 type="text"
                 className="input"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setSavedNotice(false);
+                }}
                 disabled={!canEdit || submitting}
+                aria-invalid={Boolean(fieldErrors.name)}
+                aria-describedby={fieldErrors.name ? "settings-name-err" : undefined}
                 required
               />
+              {fieldErrors.name ? (
+                <span id="settings-name-err" className="field-error">
+                  {fieldErrors.name}
+                </span>
+              ) : null}
             </div>
 
             <div className="field-group">
@@ -141,12 +156,25 @@ function WorkspaceSettingsForm({
                 className="input"
                 placeholder="Contoh: 2026/2027"
                 value={activePeriod}
-                onChange={(e) => setActivePeriod(e.target.value)}
+                onChange={(e) => {
+                  setActivePeriod(e.target.value);
+                  setSavedNotice(false);
+                }}
                 disabled={!canEdit || submitting}
+                aria-invalid={Boolean(fieldErrors.activePeriod)}
+                aria-describedby={
+                  fieldErrors.activePeriod ? "settings-period-err" : undefined
+                }
               />
-              <span className="field-hint">
-                Digunakan sebagai metadata pengelompokan dan filter, bukan struktur wajib.
-              </span>
+              {fieldErrors.activePeriod ? (
+                <span id="settings-period-err" className="field-error">
+                  {fieldErrors.activePeriod}
+                </span>
+              ) : (
+                <span className="field-hint">
+                  Digunakan untuk pengelompokan dan penyaringan kegiatan antar periode.
+                </span>
+              )}
             </div>
 
             <div className="field-group">
@@ -156,19 +184,42 @@ function WorkspaceSettingsForm({
               <textarea
                 id="settings-description"
                 className="textarea"
+                rows={4}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  setSavedNotice(false);
+                }}
                 disabled={!canEdit || submitting}
+                aria-invalid={Boolean(fieldErrors.description)}
+                aria-describedby={
+                  fieldErrors.description ? "settings-desc-err" : undefined
+                }
                 placeholder="Ringkasan ruang lingkup organisasi atau kepanitiaan..."
               />
+              {fieldErrors.description ? (
+                <span id="settings-desc-err" className="field-error">
+                  {fieldErrors.description}
+                </span>
+              ) : null}
             </div>
           </div>
 
-          <div className="modal-footer">
+          <div className="panel-footer">
+            {canEdit && isDirty ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={submitting}
+                onClick={handleReset}
+              >
+                Urungkan
+              </button>
+            ) : null}
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={!canEdit || submitting}
+              disabled={!canEdit || submitting || !isDirty}
             >
               {submitting ? "Menyimpan..." : "Simpan Pengaturan"}
             </button>
@@ -190,7 +241,7 @@ function WorkspaceSettingsForm({
 
         <dl className="info-dl">
           <div className="info-dl-row">
-            <dt>Slug Ruang Kerja</dt>
+            <dt>Alamat Tautan Ruang Kerja</dt>
             <dd className="tabular-nums">/{workspace.slug}</dd>
           </div>
           <div className="info-dl-row">
@@ -245,7 +296,7 @@ export default function PengaturanPage() {
     >
       {activeWorkspace ? (
         <WorkspaceSettingsForm
-          key={`${activeWorkspace.id}-${activeWorkspace.updatedAt}`}
+          key={activeWorkspace.id}
           workspace={activeWorkspace}
           onSave={updateActiveWorkspaceSettings}
         />

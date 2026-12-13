@@ -79,6 +79,7 @@ function OnboardingPageContent() {
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const explicitSignOutRef = useRef(false);
 
   useEffect(() => {
@@ -123,6 +124,7 @@ function OnboardingPageContent() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setErrorMessage(null);
+    setFieldErrors({});
 
     const parsed = createWorkspaceSchema.safeParse({
       name,
@@ -132,6 +134,12 @@ function OnboardingPageContent() {
       activePeriod,
     });
     if (!parsed.success) {
+      const nextErrors: Record<string, string> = {};
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] ?? "form");
+        if (!nextErrors[key]) nextErrors[key] = issue.message;
+      }
+      setFieldErrors(nextErrors);
       setErrorMessage(
         parsed.error.issues[0]?.message ?? "Periksa kembali data ruang kerja."
       );
@@ -209,29 +217,32 @@ function OnboardingPageContent() {
         <div>
           <h1 className="detail-title">
             {workspaces.length === 0
-              ? "Buat Ruang Kerja Pertama Anda"
+              ? "Siapkan Ruang Kerja Pertama Anda"
               : "Buat Ruang Kerja Baru"}
           </h1>
           <p className="detail-description">
             {workspaces.length === 0
-              ? "Akun Anda belum tergabung pada ruang kerja mana pun. Buat ruang kerja organisasi atau kepanitiaan independen untuk mulai mengelola program kerja."
-              : "Tambahkan ruang kerja organisasi atau kepanitiaan baru yang terisolasi dari ruang kerja Anda lainnya."}
+              ? "Pilih mode organisasi atau kepanitiaan independen untuk mulai menyusun program kerja, divisi, dan dokumen."
+              : "Tambahkan ruang kerja organisasi atau kepanitiaan baru yang terpisah dari ruang kerja Anda lainnya."}
           </p>
         </div>
+
+        {workspaces.length === 0 ? (
+          <div className="info-callout" role="note">
+            <span>
+              <strong>Menerima undangan dari ketua atau pengurus?</strong> Anda
+              tidak perlu membuat ruang kerja baru di sini — cukup buka kembali
+              tautan undangan yang dikirim melalui WhatsApp atau email agar
+              langsung terhubung ke organisasi Anda.
+            </span>
+          </div>
+        ) : null}
 
         <section className="panel">
           <form onSubmit={(e) => void handleSubmit(e)} noValidate>
             <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               {errorMessage ? (
-                <div
-                  className="detail-banner"
-                  role="alert"
-                  style={{
-                    borderColor: "var(--status-danger-border)",
-                    backgroundColor: "var(--status-danger-bg)",
-                    color: "var(--status-danger-text)",
-                  }}
-                >
+                <div className="info-callout danger" role="alert">
                   <AlertIcon size={16} style={{ flexShrink: 0 }} />
                   <span>{errorMessage}</span>
                 </div>
@@ -292,15 +303,22 @@ function OnboardingPageContent() {
                   value={name}
                   onChange={(e) => handleNameChange(e.target.value)}
                   disabled={submitting}
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  aria-describedby={fieldErrors.name ? "ws-name-err" : undefined}
                   required
                   autoFocus
                 />
+                {fieldErrors.name ? (
+                  <span id="ws-name-err" className="field-error">
+                    {fieldErrors.name}
+                  </span>
+                ) : null}
               </div>
 
               <div className="form-grid-2">
                 <div className="field-group">
                   <label htmlFor="ws-slug" className="field-label">
-                    Slug Ruang Kerja
+                    Alamat Tautan Ruang Kerja
                   </label>
                   <div className="slug-input-wrap">
                     <span className="slug-prefix">organisasiku.id/</span>
@@ -312,12 +330,22 @@ function OnboardingPageContent() {
                       value={slug}
                       onChange={(e) => handleSlugChange(e.target.value)}
                       disabled={submitting}
+                      aria-invalid={Boolean(fieldErrors.slug)}
+                      aria-describedby={
+                        fieldErrors.slug ? "ws-slug-err" : undefined
+                      }
                       required
                     />
                   </div>
-                  <span className="field-hint">
-                    Huruf kecil, angka, dan tanda hubung. Harus unik.
-                  </span>
+                  {fieldErrors.slug ? (
+                    <span id="ws-slug-err" className="field-error">
+                      {fieldErrors.slug}
+                    </span>
+                  ) : (
+                    <span className="field-hint">
+                      Huruf kecil, angka, dan tanda hubung. Harus unik.
+                    </span>
+                  )}
                 </div>
 
                 <div className="field-group">
@@ -332,9 +360,10 @@ function OnboardingPageContent() {
                     value={activePeriod}
                     onChange={(e) => setActivePeriod(e.target.value)}
                     disabled={submitting}
+                    aria-invalid={Boolean(fieldErrors.activePeriod)}
                   />
                   <span className="field-hint">
-                    Metadata opsional untuk penyaringan &amp; pengarsipan.
+                    Label opsional untuk pengelompokan &amp; arsip lintas periode.
                   </span>
                 </div>
               </div>
@@ -346,15 +375,17 @@ function OnboardingPageContent() {
                 <textarea
                   id="ws-desc"
                   className="textarea"
+                  rows={3}
                   placeholder="Jelaskan lingkup organisasi atau kegiatan utama pada ruang kerja ini..."
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   disabled={submitting}
+                  aria-invalid={Boolean(fieldErrors.description)}
                 />
               </div>
             </div>
 
-            <div className="modal-footer">
+            <div className="panel-footer">
               {workspaces.length > 0 ? (
                 <Link href={resolveHref("/")} className="btn btn-secondary">
                   Batal
@@ -362,7 +393,7 @@ function OnboardingPageContent() {
               ) : null}
               <button
                 type="submit"
-                className="btn btn-primary"
+                className="btn btn-sand"
                 disabled={submitting}
               >
                 {submitting ? "Membuat ruang kerja..." : "Buat Ruang Kerja"}

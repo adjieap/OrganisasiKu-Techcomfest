@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { AppShell } from "@/components/app-shell";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DOMAIN_ROLE_LABELS, useDemoWorkspace } from "@/components/demo-provider";
 import {
   AlertIcon,
@@ -21,6 +22,7 @@ import {
   MailIcon,
   PlusIcon,
   RefreshIcon,
+  SearchIcon,
   UsersIcon,
 } from "@/components/icons";
 import {
@@ -147,6 +149,19 @@ function getCompatibleRolesForMode(mode: WorkspaceMode): readonly WorkspaceRole[
     : (["anggota_internal", "admin_ketua_organisasi"] as const);
 }
 
+function normalizeDemoRoleLabel(role: string): string {
+  const lower = role.toLowerCase();
+  if (lower.includes("admin/ketua")) return "Admin / Ketua Organisasi";
+  if (lower === "ketua panitia") return "Ketua Panitia";
+  if (lower === "koordinator divisi") return "Koordinator Divisi";
+  if (lower === "anggota internal") return "Anggota Internal";
+  if (lower === "panitia eksternal") return "Panitia Eksternal";
+  if (lower === "ketua panitia independen") return "Ketua Panitia Independen";
+  return role;
+}
+
+const SIMPLE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function isAdminWorkspaceRole(role: WorkspaceRole): boolean {
   return (
     role === "admin_ketua_organisasi" || role === "ketua_panitia_independen"
@@ -242,8 +257,8 @@ function InviteMemberModal({
     setErrorMessage(null);
 
     const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !normalizedEmail.includes("@")) {
-      setErrorMessage("Masukkan alamat email anggota yang valid.");
+    if (!SIMPLE_EMAIL_REGEX.test(normalizedEmail)) {
+      setErrorMessage("Masukkan alamat email anggota yang valid (misal nama@organisasi.ac.id).");
       return;
     }
 
@@ -488,96 +503,6 @@ function InviteMemberModal({
   );
 }
 
-interface ConfirmDialogProps {
-  title: string;
-  description: string;
-  confirmLabel: string;
-  danger?: boolean;
-  submitting: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}
-
-function ConfirmDialog({
-  title,
-  description,
-  confirmLabel,
-  danger = true,
-  submitting,
-  onCancel,
-  onConfirm,
-}: ConfirmDialogProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const submittingRef = useRef(false);
-  useEffect(() => {
-    submittingRef.current = submitting;
-  }, [submitting]);
-
-  useMemberModalAccessibility(panelRef, onCancel, submittingRef, cancelBtnRef);
-
-  return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !submitting) {
-          onCancel();
-        }
-      }}
-    >
-      <div
-        ref={panelRef}
-        className="modal-panel narrow"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
-        tabIndex={-1}
-      >
-        <div className="modal-header">
-          <h2 id="confirm-dialog-title" className="modal-title">
-            {title}
-          </h2>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => {
-              if (!submitting) onCancel();
-            }}
-            aria-label="Tutup konfirmasi"
-          >
-            <CloseIcon size={16} />
-          </button>
-        </div>
-        <div className="modal-body">
-          <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--ink-secondary)", lineHeight: 1.55 }}>
-            {description}
-          </p>
-        </div>
-        <div className="modal-footer">
-          <button
-            ref={cancelBtnRef}
-            type="button"
-            className="btn btn-secondary"
-            onClick={onCancel}
-            disabled={submitting}
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            className={danger ? "btn btn-danger" : "btn btn-primary"}
-            onClick={onConfirm}
-            disabled={submitting}
-          >
-            {submitting ? "Memproses..." : confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function AnggotaView() {
   const { runtimeMode, activeWorkspace, data, refreshSession } = useDemoWorkspace();
 
@@ -593,14 +518,19 @@ export default function AnggotaView() {
     text: string;
   } | null>(null);
 
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberStatusFilter, setMemberStatusFilter] = useState<"all" | MembershipStatus>("all");
+
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<
     | { kind: "deactivate_member"; member: WorkspaceMemberDTO }
     | { kind: "revoke_invitation"; invitation: WorkspaceInvitationDTO }
+    | { kind: "change_admin_role"; member: WorkspaceMemberDTO; nextRole: WorkspaceRole }
     | null
   >(null);
   const [confirmSubmitting, setConfirmSubmitting] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const canManageMembers = Boolean(
@@ -696,11 +626,37 @@ export default function AnggotaView() {
     [activeWorkspace]
   );
 
-  const handleRoleChange = async (
+  const filteredProdMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return visibleMembers.filter((m) => {
+      if (memberStatusFilter !== "all" && m.status !== memberStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        DOMAIN_ROLE_LABELS[m.role].toLowerCase().includes(q)
+      );
+    });
+  }, [visibleMembers, memberSearch, memberStatusFilter]);
+
+  const filteredDemoMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return data.members;
+    return data.members.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.department.toLowerCase().includes(q) ||
+        normalizeDemoRoleLabel(m.role).toLowerCase().includes(q)
+    );
+  }, [data.members, memberSearch]);
+
+  const commitRoleChange = async (
     member: WorkspaceMemberDTO,
     nextRole: WorkspaceRole
-  ) => {
-    if (!activeWorkspace || nextRole === member.role || busyMemberId) return;
+  ): Promise<boolean> => {
+    if (!activeWorkspace || nextRole === member.role || busyMemberId) return false;
     setActionBanner(null);
     setBusyMemberId(member.id);
     try {
@@ -716,17 +672,38 @@ export default function AnggotaView() {
         tone: "ok",
         text: `Peran ${updated.name} berhasil diubah menjadi ${DOMAIN_ROLE_LABELS[updated.role]}.`,
       });
+      return true;
     } catch (error) {
+      const msg =
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memperbarui peran anggota.";
+      setConfirmError(msg);
       setActionBanner({
         tone: "error",
-        text:
-          error instanceof ClientApiError
-            ? error.message
-            : "Gagal memperbarui peran anggota.",
+        text: msg,
       });
+      return false;
     } finally {
       setBusyMemberId(null);
     }
+  };
+
+  const handleRoleChange = async (
+    member: WorkspaceMemberDTO,
+    nextRole: WorkspaceRole
+  ) => {
+    if (!activeWorkspace || nextRole === member.role || busyMemberId) return;
+    if (isAdminWorkspaceRole(member.role) || isAdminWorkspaceRole(nextRole)) {
+      setConfirmError(null);
+      setConfirmState({
+        kind: "change_admin_role",
+        member,
+        nextRole,
+      });
+      return;
+    }
+    await commitRoleChange(member, nextRole);
   };
 
   const handleReactivateMember = async (member: WorkspaceMemberDTO) => {
@@ -763,8 +740,20 @@ export default function AnggotaView() {
   const handleConfirmAction = async () => {
     if (!activeWorkspace || !confirmState || confirmSubmitting) return;
     setConfirmSubmitting(true);
+    setConfirmError(null);
     setActionBanner(null);
     try {
+      if (confirmState.kind === "change_admin_role") {
+        const ok = await commitRoleChange(
+          confirmState.member,
+          confirmState.nextRole
+        );
+        if (ok) {
+          setConfirmState(null);
+        }
+        return;
+      }
+
       if (confirmState.kind === "deactivate_member") {
         const updated = await apiUpdateWorkspaceMember(
           activeWorkspace.id,
@@ -794,14 +783,11 @@ export default function AnggotaView() {
       }
       setConfirmState(null);
     } catch (error) {
-      setActionBanner({
-        tone: "error",
-        text:
-          error instanceof ClientApiError
-            ? error.message
-            : "Gagal memproses perubahan.",
-      });
-      setConfirmState(null);
+      setConfirmError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memproses perubahan."
+      );
     } finally {
       setConfirmSubmitting(false);
     }
@@ -819,7 +805,7 @@ export default function AnggotaView() {
         canManageMembers ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sand"
             onClick={() => setInviteModalOpen(true)}
           >
             <PlusIcon size={15} />
@@ -833,8 +819,8 @@ export default function AnggotaView() {
           <div className="detail-banner warn" role="status">
             <LockIcon size={16} style={{ flexShrink: 0 }} />
             <span>
-              Mode Demo Lokal menampilkan daftar anggota simulasi. Undangan tautan
-              sekali pakai dan pembaruan peran aktif pada mode autentikasi produksi.
+              Mode Demo menampilkan daftar anggota contoh. Pengiriman tautan
+              undangan sekali pakai dan pembaruan peran aktif pada akun terdaftar.
             </span>
           </div>
 
@@ -842,34 +828,69 @@ export default function AnggotaView() {
             <div className="panel-header">
               <div>
                 <h2 id="demo-members-heading" className="panel-title">
-                  Daftar Anggota Simulasi ({data.members.length})
+                  Daftar Anggota Simulasi ({filteredDemoMembers.length})
                 </h2>
                 <p className="panel-subtitle">
-                  Data contoh pengurus untuk pratinjau ruang kerja lokal.
+                  Data contoh pengurus &amp; panitia untuk pratinjau ruang kerja.
                 </p>
               </div>
+              <div className="search-box" style={{ maxWidth: 280 }}>
+                <span className="search-icon" aria-hidden="true">
+                  <SearchIcon size={15} />
+                </span>
+                <label htmlFor="search-demo-members" className="sr-only">
+                  Cari anggota simulasi
+                </label>
+                <input
+                  id="search-demo-members"
+                  type="search"
+                  className="input search-input"
+                  placeholder="Cari nama, bidang, atau peran..."
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                />
+              </div>
             </div>
-            <div>
-              {data.members.map((demoMember) => (
-                <div key={demoMember.id} className="member-directory-row">
-                  <div className="member-identity">
-                    <span className="member-avatar" aria-hidden="true">
-                      {getInitials(demoMember.name)}
-                    </span>
-                    <div className="member-info">
-                      <div className="member-name-row">
-                        <span className="member-name">{demoMember.name}</span>
+            {filteredDemoMembers.length === 0 ? (
+              <div className="empty-state">
+                <h3 className="empty-title">Anggota tidak ditemukan</h3>
+                <p className="empty-desc">
+                  Coba kata kunci nama, bidang, atau peran lain.
+                </p>
+              </div>
+            ) : (
+              <div>
+                {filteredDemoMembers.map((demoMember) => {
+                  const formattedRole = normalizeDemoRoleLabel(demoMember.role);
+                  return (
+                    <div key={demoMember.id} className="member-directory-row">
+                      <div className="member-identity">
+                        <span className="member-avatar" aria-hidden="true">
+                          {getInitials(demoMember.name)}
+                        </span>
+                        <div className="member-info">
+                          <div className="member-name-row">
+                            <span className="member-name">{demoMember.name}</span>
+                            {demoMember.isExternal ? (
+                              <span className="badge badge-warn">Eksternal</span>
+                            ) : null}
+                          </div>
+                          <span className="member-email">
+                            {demoMember.department}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="member-directory-meta-col">
+                        <span className="badge badge-neutral">
+                          {formattedRole}
+                        </span>
                         <span className="badge badge-ok">Aktif</span>
                       </div>
-                      <span className="member-email">{demoMember.department}</span>
-                      <div className="member-submeta">
-                        <span>{demoMember.role}</span>
-                      </div>
                     </div>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       ) : (
@@ -878,8 +899,13 @@ export default function AnggotaView() {
             <div className="detail-banner" role="status">
               <LockIcon size={16} style={{ flexShrink: 0 }} />
               <span>
-                Anda masuk sebagai <strong>Anggota Internal</strong>. Daftar anggota
-                aktif ditampilkan dalam mode baca saja. Hanya{" "}
+                Anda masuk sebagai{" "}
+                <strong>
+                  {activeWorkspace
+                    ? DOMAIN_ROLE_LABELS[activeWorkspace.role]
+                    : "Anggota"}
+                </strong>
+                . Daftar anggota aktif ditampilkan dalam mode baca saja. Hanya{" "}
                 {activeWorkspace?.mode === "independent"
                   ? "Ketua Panitia Independen"
                   : "Admin / Ketua Organisasi"}{" "}
@@ -890,17 +916,8 @@ export default function AnggotaView() {
 
           {actionBanner ? (
             <div
-              className="detail-banner"
+              className={`info-callout ${actionBanner.tone === "error" ? "danger" : "ok"}`}
               role={actionBanner.tone === "error" ? "alert" : "status"}
-              style={
-                actionBanner.tone === "error"
-                  ? {
-                      borderColor: "var(--status-danger-border)",
-                      backgroundColor: "var(--status-danger-bg)",
-                      color: "var(--status-danger-text)",
-                    }
-                  : undefined
-              }
             >
               {actionBanner.tone === "error" ? (
                 <AlertIcon size={16} style={{ flexShrink: 0 }} />
@@ -967,11 +984,10 @@ export default function AnggotaView() {
             <div className="panel-header">
               <div>
                 <h2 id="members-directory-heading" className="panel-title">
-                  Daftar Anggota Ruang Kerja
+                  Daftar Anggota Ruang Kerja ({filteredProdMembers.length})
                 </h2>
                 <p className="panel-subtitle">
-                  Peran tingkat ruang kerja menentukan hak akses dasar organisasi.
-                  Penugasan per kegiatan dan divisi akan ditambahkan pada tahap berikutnya.
+                  Peran tingkat ruang kerja menentukan hak akses dasar pengelolaan organisasi.
                 </p>
               </div>
               <button
@@ -984,6 +1000,54 @@ export default function AnggotaView() {
                 <span>Muat Ulang</span>
               </button>
             </div>
+
+            {visibleMembers.length > 0 ? (
+              <div
+                style={{
+                  padding: "12px 18px",
+                  borderBottom: "1px solid var(--border-subtle)",
+                  backgroundColor: "var(--bg-subtle)",
+                }}
+              >
+                <div className="toolbar-row">
+                  <div className="search-box">
+                    <span className="search-icon" aria-hidden="true">
+                      <SearchIcon size={15} />
+                    </span>
+                    <label htmlFor="search-prod-members" className="sr-only">
+                      Cari anggota ruang kerja
+                    </label>
+                    <input
+                      id="search-prod-members"
+                      type="search"
+                      className="input search-input"
+                      placeholder="Cari nama, email, atau peran..."
+                      value={memberSearch}
+                      onChange={(e) => setMemberSearch(e.target.value)}
+                    />
+                  </div>
+                  <div className="filter-tabs" role="group" aria-label="Filter status anggota">
+                    {(
+                      [
+                        { id: "all", label: "Semua" },
+                        { id: "active", label: "Aktif" },
+                        { id: "revoked", label: "Dicabut" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={memberStatusFilter === opt.id}
+                        className={`filter-tab ${memberStatusFilter === opt.id ? "active" : ""}`}
+                        onClick={() => setMemberStatusFilter(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {errorMessage ? (
               <div className="empty-state" role="alert">
@@ -1002,20 +1066,49 @@ export default function AnggotaView() {
                 </button>
               </div>
             ) : loading && visibleMembers.length === 0 ? (
-              <div className="empty-state" role="status" aria-live="polite">
-                <p className="empty-desc">Memuat daftar anggota ruang kerja...</p>
+              <div
+                className="skeleton-list"
+                role="status"
+                aria-live="polite"
+                aria-label="Memuat daftar anggota"
+              >
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} className="skeleton-row">
+                    <div className="skeleton-line lg w-40" />
+                    <div className="skeleton-line w-60" />
+                  </div>
+                ))}
               </div>
-            ) : visibleMembers.length === 0 ? (
+            ) : filteredProdMembers.length === 0 ? (
               <div className="empty-state">
                 <UsersIcon size={24} style={{ color: "var(--ink-muted)" }} />
-                <h3 className="empty-title">Belum ada anggota terdaftar</h3>
+                <h3 className="empty-title">
+                  {visibleMembers.length === 0
+                    ? "Belum ada anggota terdaftar"
+                    : "Tidak ada anggota sesuai filter"}
+                </h3>
                 <p className="empty-desc">
-                  Undang pengurus lain untuk mulai berkolaborasi dalam ruang kerja ini.
+                  {visibleMembers.length === 0
+                    ? "Undang pengurus lain untuk mulai berkolaborasi dalam ruang kerja ini."
+                    : "Ubah kata kunci pencarian atau pilih status lain."}
                 </p>
+                {visibleMembers.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginTop: 6 }}
+                    onClick={() => {
+                      setMemberSearch("");
+                      setMemberStatusFilter("all");
+                    }}
+                  >
+                    Atur Ulang Filter
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div>
-                {visibleMembers.map((member) => {
+                {filteredProdMembers.map((member) => {
                   const statusMeta = memberStatusLabel(member.status);
                   const isBusy = busyMemberId === member.id;
                   return (
@@ -1129,7 +1222,7 @@ export default function AnggotaView() {
                 </div>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => setInviteModalOpen(true)}
                 >
                   <PlusIcon size={14} />
@@ -1138,8 +1231,13 @@ export default function AnggotaView() {
               </div>
 
               {loading && visibleInvitations.length === 0 ? (
-                <div className="empty-state" role="status">
-                  <p className="empty-desc">Memuat daftar undangan...</p>
+                <div className="skeleton-list" role="status" aria-label="Memuat daftar undangan">
+                  {[0, 1].map((idx) => (
+                    <div key={idx} className="skeleton-row">
+                      <div className="skeleton-line w-60" />
+                      <div className="skeleton-line w-40" />
+                    </div>
+                  ))}
                 </div>
               ) : visibleInvitations.length === 0 ? (
                 <div className="empty-state">
@@ -1214,30 +1312,42 @@ export default function AnggotaView() {
         />
       ) : null}
 
-      {confirmState ? (
-        <ConfirmDialog
-          title={
-            confirmState.kind === "deactivate_member"
-              ? "Cabut Akses Anggota?"
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={
+          confirmState?.kind === "deactivate_member"
+            ? "Cabut Akses Anggota?"
+            : confirmState?.kind === "change_admin_role"
+              ? "Konfirmasi Perubahan Hak Admin?"
               : "Batalkan Undangan?"
-          }
-          description={
-            confirmState.kind === "deactivate_member"
-              ? `${confirmState.member.name} (${confirmState.member.email}) akan langsung kehilangan akses ke ruang kerja ini. Anda masih dapat mengaktifkannya kembali kapan saja.`
-              : `Tautan undangan untuk ${confirmState.invitation.email} tidak akan bisa digunakan lagi setelah dibatalkan.`
-          }
-          confirmLabel={
-            confirmState.kind === "deactivate_member"
-              ? "Ya, Cabut Akses"
+        }
+        description={
+          confirmState?.kind === "deactivate_member"
+            ? `${confirmState.member.name} (${confirmState.member.email}) akan langsung kehilangan akses ke ruang kerja ini. Anda masih dapat mengaktifkannya kembali kapan saja.`
+            : confirmState?.kind === "change_admin_role"
+              ? isAdminWorkspaceRole(confirmState.nextRole)
+                ? `${confirmState.member.name} akan dipromosikan menjadi ${DOMAIN_ROLE_LABELS[confirmState.nextRole]} dengan hak kelola penuh atas ruang kerja, kegiatan, arsip, dan anggota. Lanjutkan?`
+                : `${confirmState.member.name} akan diturunkan dari peran pengelola menjadi ${DOMAIN_ROLE_LABELS[confirmState.nextRole]}. Lanjutkan?`
+              : `Tautan undangan untuk ${confirmState?.invitation.email ?? ""} tidak akan bisa digunakan lagi setelah dibatalkan.`
+        }
+        confirmLabel={
+          confirmState?.kind === "deactivate_member"
+            ? "Ya, Cabut Akses"
+            : confirmState?.kind === "change_admin_role"
+              ? "Ya, Ubah Peran"
               : "Ya, Batalkan Undangan"
+        }
+        danger={confirmState?.kind !== "change_admin_role"}
+        loading={confirmSubmitting}
+        error={confirmError}
+        onClose={() => {
+          if (!confirmSubmitting) {
+            setConfirmState(null);
+            setConfirmError(null);
           }
-          submitting={confirmSubmitting}
-          onCancel={() => {
-            if (!confirmSubmitting) setConfirmState(null);
-          }}
-          onConfirm={() => void handleConfirmAction()}
-        />
-      ) : null}
+        }}
+        onConfirm={() => void handleConfirmAction()}
+      />
     </AppShell>
   );
 }

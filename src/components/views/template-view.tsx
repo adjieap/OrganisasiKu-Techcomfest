@@ -1,10 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { useDemoWorkspace } from "@/components/demo-provider";
-import { CheckIcon, CopyIcon, FileTextIcon } from "@/components/icons";
+import {
+  CheckIcon,
+  CopyIcon,
+  FileTextIcon,
+  RefreshIcon,
+  SearchIcon,
+} from "@/components/icons";
+import { DocumentCategoryBadge } from "@/components/status-badges";
 import {
   DOCUMENT_CATEGORY_LABELS,
   DOCUMENT_VISIBILITY_LABELS,
@@ -12,37 +19,84 @@ import {
 import { INDONESIAN_ADMIN_TEMPLATES } from "@/lib/templates/indonesian-admin-templates";
 import { DOCUMENT_CATEGORIES, type DocumentCategory } from "@/types/domain";
 
-function categoryBadgeClass(category: DocumentCategory): string {
-  switch (category) {
-    case "proposal":
-      return "badge badge-info";
-    case "surat":
-      return "badge badge-warn";
-    case "notulen":
-      return "badge badge-ok";
-    case "lpj":
-      return "badge badge-archive";
-  }
-}
+const CHECKLIST_STORAGE_PREFIX = "organisasiku:template-checklist:v1:";
 
 export default function TemplateView() {
-  const { resolveHref } = useDemoWorkspace();
+  const { resolveHref, activeWorkspace } = useDemoWorkspace();
   const [categoryFilter, setCategoryFilter] = useState<"all" | DocumentCategory>(
     "all"
   );
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>(
     INDONESIAN_ADMIN_TEMPLATES[0]!.id
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
+  const previewPanelRef = useRef<HTMLElement | null>(null);
+
+  const storageKey = `${CHECKLIST_STORAGE_PREFIX}${activeWorkspace?.id ?? "default"}`;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setCheckedSteps({});
+        return;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        setCheckedSteps(parsed as Record<string, boolean>);
+      }
+    } catch {
+      setCheckedSteps({});
+    }
+  }, [storageKey]);
+
+  const updateCheckedStep = (key: string, value: boolean) => {
+    setCheckedSteps((prev) => {
+      const next = { ...prev, [key]: value };
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
+
+  const resetActiveChecklist = (templateId: string) => {
+    setCheckedSteps((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(`${templateId}:`)) {
+          next[k] = v;
+        }
+      }
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
 
   const filteredTemplates = useMemo(() => {
-    if (categoryFilter === "all") return INDONESIAN_ADMIN_TEMPLATES;
-    return INDONESIAN_ADMIN_TEMPLATES.filter(
-      (tpl) => tpl.category === categoryFilter
-    );
-  }, [categoryFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return INDONESIAN_ADMIN_TEMPLATES.filter((tpl) => {
+      if (categoryFilter !== "all" && tpl.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        tpl.title.toLowerCase().includes(q) ||
+        tpl.summary.toLowerCase().includes(q)
+      );
+    });
+  }, [categoryFilter, searchQuery]);
 
   const activeTemplate = useMemo(() => {
     return (
@@ -51,6 +105,12 @@ export default function TemplateView() {
       INDONESIAN_ADMIN_TEMPLATES[0]!
     );
   }, [filteredTemplates, selectedId]);
+
+  const activeCheckedCount = useMemo(() => {
+    return activeTemplate.checklist.filter((_, idx) =>
+      Boolean(checkedSteps[`${activeTemplate.id}:${idx}`])
+    ).length;
+  }, [activeTemplate, checkedSteps]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<"all" | DocumentCategory, number> = {
@@ -81,41 +141,75 @@ export default function TemplateView() {
     }
   };
 
+  const handleSelectTemplate = (templateId: string) => {
+    setSelectedId(templateId);
+    setCopyError(null);
+    if (typeof window !== "undefined" && window.innerWidth <= 920) {
+      window.requestAnimationFrame(() => {
+        previewPanelRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      });
+    }
+  };
+
   return (
     <AppShell
       title="Template Administrasi"
       subtitle="Pustaka kerangka teks & checklist administrasi organisasi mahasiswa Indonesia"
       actions={
-        <Link href={resolveHref("/dokumen")} className="btn btn-secondary">
-          <span>Buka Cloud Document</span>
+        <Link href={resolveHref("/dokumen")} className="btn btn-secondary btn-sm">
+          <span>Cloud Document</span>
         </Link>
       }
     >
-      <section className="panel" aria-label="Filter kategori template">
-        <div className="toolbar">
-          <div
-            className="filter-tabs"
-            role="tablist"
-            aria-label="Filter kategori template administrasi"
-          >
-            {(["all", ...DOCUMENT_CATEGORIES] as const).map((cat) => {
-              const selected = categoryFilter === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className={`filter-tab ${selected ? "active" : ""}`}
-                  onClick={() => setCategoryFilter(cat)}
-                >
-                  <span>
-                    {cat === "all" ? "Semua" : DOCUMENT_CATEGORY_LABELS[cat]}
-                  </span>
-                  <span className="filter-tab-count">{categoryCounts[cat]}</span>
-                </button>
-              );
-            })}
+      <section className="panel" aria-label="Pencarian dan filter kategori template">
+        <div
+          className="panel-body"
+          style={{ display: "flex", flexDirection: "column", gap: 14 }}
+        >
+          <div className="toolbar-row">
+            <div className="search-box">
+              <span className="search-icon" aria-hidden="true">
+                <SearchIcon size={15} />
+              </span>
+              <label htmlFor="search-templates" className="sr-only">
+                Cari template administrasi
+              </label>
+              <input
+                id="search-templates"
+                type="search"
+                className="input search-input"
+                placeholder="Cari template Proposal, Surat, Notulen, atau LPJ..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div
+              className="filter-tabs"
+              role="group"
+              aria-label="Filter kategori template administrasi"
+            >
+              {(["all", ...DOCUMENT_CATEGORIES] as const).map((cat) => {
+                const selected = categoryFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`filter-tab ${selected ? "active" : ""}`}
+                    onClick={() => setCategoryFilter(cat)}
+                  >
+                    <span>
+                      {cat === "all" ? "Semua" : DOCUMENT_CATEGORY_LABELS[cat]}
+                    </span>
+                    <span className="filter-tab-count">{categoryCounts[cat]}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
@@ -134,57 +228,76 @@ export default function TemplateView() {
             </div>
           </div>
 
-          <div>
-            {filteredTemplates.map((tpl) => {
-              const isSelected = tpl.id === activeTemplate.id;
-              return (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  className={`template-card-btn ${isSelected ? "selected" : ""}`}
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    setSelectedId(tpl.id);
-                    setCopyError(null);
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 10,
-                    }}
+          {filteredTemplates.length === 0 ? (
+            <div className="empty-state">
+              <h3 className="empty-title">Template tidak ditemukan</h3>
+              <p className="empty-desc">
+                Ubah kata kunci pencarian atau pilih kategori lain.
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ marginTop: 6 }}
+                onClick={() => {
+                  setSearchQuery("");
+                  setCategoryFilter("all");
+                }}
+              >
+                Atur Ulang Filter
+              </button>
+            </div>
+          ) : (
+            <div>
+              {filteredTemplates.map((tpl) => {
+                const isSelected = tpl.id === activeTemplate.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className={`template-card-btn ${isSelected ? "selected" : ""}`}
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectTemplate(tpl.id)}
                   >
-                    <span
+                    <div
                       style={{
-                        fontSize: "0.9rem",
-                        fontWeight: 600,
-                        color: "var(--ink-primary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
                       }}
                     >
-                      {tpl.title}
+                      <span
+                        style={{
+                          fontSize: "0.9rem",
+                          fontWeight: 600,
+                          color: "var(--ink-primary)",
+                        }}
+                      >
+                        {tpl.title}
+                      </span>
+                      <DocumentCategoryBadge category={tpl.category} />
+                    </div>
+                    <span
+                      style={{
+                        fontSize: "0.78rem",
+                        color: "var(--ink-secondary)",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      {tpl.summary}
                     </span>
-                    <span className={categoryBadgeClass(tpl.category)}>
-                      {DOCUMENT_CATEGORY_LABELS[tpl.category]}
-                    </span>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: "0.78rem",
-                      color: "var(--ink-secondary)",
-                      lineHeight: 1.45,
-                    }}
-                  >
-                    {tpl.summary}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
-        <section className="panel" aria-labelledby="template-preview-heading">
+        <section
+          ref={previewPanelRef}
+          className="panel"
+          aria-labelledby="template-preview-heading"
+        >
           <div className="panel-header">
             <div>
               <div
@@ -215,7 +328,7 @@ export default function TemplateView() {
 
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-sand btn-sm"
               onClick={() => void handleCopy()}
             >
               {copiedId === activeTemplate.id ? (
@@ -226,7 +339,7 @@ export default function TemplateView() {
               <span>
                 {copiedId === activeTemplate.id
                   ? "Struktur Tersalin!"
-                  : "Salin Struktur Teks"}
+                  : "Salin Struktur"}
               </span>
             </button>
           </div>
@@ -256,22 +369,53 @@ export default function TemplateView() {
               >
                 Kerangka Struktur Teks (Siap Tempel ke Google Docs / Word)
               </h3>
-              <pre className="template-code-box" data-testid="template-content-preview">
+              <pre
+                className="template-code-box"
+                data-testid="template-content-preview"
+              >
                 {activeTemplate.content}
               </pre>
             </div>
 
             <div>
-              <h3
+              <div
                 style={{
-                  margin: "0 0 8px 0",
-                  fontSize: "0.82rem",
-                  fontWeight: 650,
-                  color: "var(--ink-primary)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  marginBottom: 8,
+                  flexWrap: "wrap",
                 }}
               >
-                Checklist Kelengkapan Administrasi
-              </h3>
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: "0.82rem",
+                    fontWeight: 650,
+                    color: "var(--ink-primary)",
+                  }}
+                >
+                  Checklist Kelengkapan Administrasi{" "}
+                  <span
+                    className="tabular-nums"
+                    style={{ color: "var(--ink-muted)", fontWeight: 500 }}
+                  >
+                    ({activeCheckedCount}/{activeTemplate.checklist.length})
+                  </span>
+                </h3>
+                {activeCheckedCount > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => resetActiveChecklist(activeTemplate.id)}
+                  >
+                    <RefreshIcon size={13} />
+                    <span>Reset Checklist</span>
+                  </button>
+                ) : null}
+              </div>
+
               <ul className="template-checklist">
                 {activeTemplate.checklist.map((step, idx) => {
                   const key = `${activeTemplate.id}:${idx}`;
@@ -284,10 +428,7 @@ export default function TemplateView() {
                           className="task-checkbox"
                           checked={checked}
                           onChange={(e) =>
-                            setCheckedSteps((prev) => ({
-                              ...prev,
-                              [key]: e.target.checked,
-                            }))
+                            updateCheckedStep(key, e.target.checked)
                           }
                         />
                         <span>

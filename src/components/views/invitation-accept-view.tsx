@@ -145,32 +145,36 @@ export default function InvitationAcceptView({
   return (
     <div className="gate-screen">
       <main className="invite-accept-card" aria-labelledby="invite-page-title">
-        <div className="brand-lockup">
-          <span className="brand-mark">
-            <BrandMarkIcon size={24} />
-          </span>
-          <span className="brand-text">
-            <span className="brand-name">OrganisasiKu</span>
-            <span className="brand-org">Undangan Ruang Kerja</span>
-          </span>
+        <div className="invite-top-strip">
+          <div className="brand-lockup">
+            <span className="brand-mark">
+              <BrandMarkIcon size={24} />
+            </span>
+            <span className="brand-text">
+              <span className="brand-name">OrganisasiKu</span>
+              <span className="brand-org">Undangan Ruang Kerja</span>
+            </span>
+          </div>
+          <span className="badge badge-neutral">Resmi</span>
         </div>
 
+        <div className="invite-accept-body">
         {runtimeMode === "local_demo" ? (
           <>
             <h1 id="invite-page-title" className="auth-card-title">
-              Undangan Ruang Kerja Memerlukan Mode Produksi
+              Undangan Ruang Kerja Memerlukan Akun Terdaftar
             </h1>
             <p className="auth-card-subtitle">
-              Tautan undangan anggota diverifikasi di server menggunakan basis data
-              PostgreSQL dan sesi Better Auth.
+              Tautan undangan anggota hanya aktif pada ruang kerja dengan akun
+              terdaftar, bukan pada simulasi Mode Demo lokal.
             </p>
-            <Link href="/" className="btn btn-primary" style={{ justifyContent: "center" }}>
+            <Link href="/" className="btn btn-sand" style={{ justifyContent: "center" }}>
               Kembali ke Dashboard Demo
             </Link>
           </>
         ) : acceptedWorkspaceName ? (
           <>
-            <div className="detail-banner" role="status">
+            <div className="info-callout ok" role="status">
               <CheckIcon
                 size={16}
                 style={{ flexShrink: 0, color: "var(--accent-forest)" }}
@@ -195,15 +199,7 @@ export default function InvitationAcceptView({
             <h1 id="invite-page-title" className="auth-card-title">
               Tautan Undangan Tidak Ditemukan
             </h1>
-            <div
-              className="detail-banner"
-              role="alert"
-              style={{
-                borderColor: "var(--status-danger-border)",
-                backgroundColor: "var(--status-danger-bg)",
-                color: "var(--status-danger-text)",
-              }}
-            >
+            <div className="info-callout danger" role="alert">
               <AlertIcon size={16} style={{ flexShrink: 0 }} />
               <span>
                 {loadError ??
@@ -252,15 +248,7 @@ export default function InvitationAcceptView({
             </dl>
 
             {actionError ? (
-              <div
-                className="detail-banner"
-                role="alert"
-                style={{
-                  borderColor: "var(--status-danger-border)",
-                  backgroundColor: "var(--status-danger-bg)",
-                  color: "var(--status-danger-text)",
-                }}
-              >
+              <div className="info-callout danger" role="alert">
                 <AlertIcon size={16} style={{ flexShrink: 0 }} />
                 <span>{actionError}</span>
               </div>
@@ -303,7 +291,7 @@ export default function InvitationAcceptView({
                 </div>
                 <Link
                   href={loginHref}
-                  className="btn btn-primary"
+                  className="btn btn-sand"
                   style={{ justifyContent: "center" }}
                 >
                   <span>Masuk untuk Menerima Undangan</span>
@@ -357,7 +345,7 @@ export default function InvitationAcceptView({
                 </p>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-sand"
                   style={{ justifyContent: "center" }}
                   disabled={accepting}
                   onClick={() => void handleAccept()}
@@ -373,6 +361,7 @@ export default function InvitationAcceptView({
             )}
           </>
         )}
+        </div>
       </main>
     </div>
   );

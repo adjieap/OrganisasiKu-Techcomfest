@@ -29,21 +29,28 @@ import {
   fetchServerSession,
 } from "@/lib/auth/client";
 import {
+  addDivisionInWorkspace,
   addDocumentLinkInWorkspace,
   addTaskInWorkspace,
   createActivityInWorkspace,
   createSeedWorkspaceData,
   deleteActivityInWorkspace,
+  deleteDivisionInWorkspace,
+  deleteDocumentLinkInWorkspace,
   FALLBACK_REFERENCE_DATE,
   getLocalTodayIso,
   updateActivityInWorkspace,
   updateActivityStatusInWorkspace,
+  updateDivisionInWorkspace,
+  updateDocumentLinkInWorkspace,
+  updateTaskInWorkspace,
   updateTaskStatusInWorkspace,
   type CreateActivityInput,
   type CreateDocumentLinkInput,
   type CreateTaskInput,
   type DemoActivity,
   type DemoActivityStatus,
+  type DemoTask,
   type DemoTaskStatus,
   type DemoWorkspaceData,
   type UpdateActivityInput,
@@ -279,9 +286,24 @@ interface AppSessionContextValue {
     taskId: string,
     status: DemoTaskStatus
   ) => void;
+  updateTask: (
+    activityId: string,
+    taskId: string,
+    input: Partial<Pick<DemoTask, "title" | "divisionId" | "assigneeName" | "dueDate" | "status">>
+  ) => void;
   addTask: (activityId: string, input: CreateTaskInput) => void;
+  addDivision: (activityId: string, name: string) => void;
+  updateDivision: (activityId: string, divisionId: string, name: string) => void;
+  deleteDivision: (activityId: string, divisionId: string) => void;
   addDocumentLink: (activityId: string, input: CreateDocumentLinkInput) => void;
+  updateDocumentLink: (
+    activityId: string,
+    documentId: string,
+    input: Partial<CreateDocumentLinkInput>
+  ) => void;
+  deleteDocumentLink: (activityId: string, documentId: string) => void;
   resetDemoData: () => void;
+  showNotice: (message: string) => void;
 }
 
 const AppSessionContext = createContext<AppSessionContextValue | null>(null);
@@ -1363,6 +1385,21 @@ export function DemoProvider({
     [runtimeMode, mutateActiveDemoWorkspace]
   );
 
+  const updateTask = useCallback(
+    (
+      activityId: string,
+      taskId: string,
+      input: Partial<Pick<DemoTask, "title" | "divisionId" | "assigneeName" | "dueDate" | "status">>
+    ) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        updateTaskInWorkspace(prev, activityId, taskId, input)
+      );
+      showToast("Perubahan tugas berhasil disimpan.");
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
+  );
+
   const addTask = useCallback(
     (activityId: string, input: CreateTaskInput) => {
       if (runtimeMode !== "local_demo") return;
@@ -1370,6 +1407,39 @@ export function DemoProvider({
         addTaskInWorkspace(prev, activityId, input)
       );
       showToast(`Tugas "${input.title.trim()}" ditambahkan.`);
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
+  );
+
+  const addDivision = useCallback(
+    (activityId: string, name: string) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        addDivisionInWorkspace(prev, activityId, name)
+      );
+      showToast(`Divisi "${name.trim()}" ditambahkan.`);
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
+  );
+
+  const updateDivision = useCallback(
+    (activityId: string, divisionId: string, name: string) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        updateDivisionInWorkspace(prev, activityId, divisionId, name)
+      );
+      showToast(`Divisi diperbarui menjadi "${name.trim()}".`);
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
+  );
+
+  const deleteDivision = useCallback(
+    (activityId: string, divisionId: string) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        deleteDivisionInWorkspace(prev, activityId, divisionId)
+      );
+      showToast("Divisi berhasil dihapus.");
     },
     [runtimeMode, mutateActiveDemoWorkspace, showToast]
   );
@@ -1383,6 +1453,32 @@ export function DemoProvider({
       showToast(`Tautan dokumen "${input.title.trim()}" ditambahkan.`);
     },
     [runtimeMode, mutateActiveDemoWorkspace, referenceDate, showToast]
+  );
+
+  const updateDocumentLink = useCallback(
+    (
+      activityId: string,
+      documentId: string,
+      input: Partial<CreateDocumentLinkInput>
+    ) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        updateDocumentLinkInWorkspace(prev, activityId, documentId, input, referenceDate)
+      );
+      showToast("Tautan dokumen berhasil diperbarui.");
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, referenceDate, showToast]
+  );
+
+  const deleteDocumentLink = useCallback(
+    (activityId: string, documentId: string) => {
+      if (runtimeMode !== "local_demo") return;
+      mutateActiveDemoWorkspace((prev) =>
+        deleteDocumentLinkInWorkspace(prev, activityId, documentId)
+      );
+      showToast("Tautan dokumen dihapus.");
+    },
+    [runtimeMode, mutateActiveDemoWorkspace, showToast]
   );
 
   const resetDemoData = useCallback(() => {
@@ -1453,9 +1549,16 @@ export function DemoProvider({
       archiveActivity,
       deleteActivity,
       updateTaskStatus,
+      updateTask,
       addTask,
+      addDivision,
+      updateDivision,
+      deleteDivision,
       addDocumentLink,
+      updateDocumentLink,
+      deleteDocumentLink,
       resetDemoData,
+      showNotice: showToast,
     }),
     [
       runtimeMode,
@@ -1494,9 +1597,16 @@ export function DemoProvider({
       archiveActivity,
       deleteActivity,
       updateTaskStatus,
+      updateTask,
       addTask,
+      addDivision,
+      updateDivision,
+      deleteDivision,
       addDocumentLink,
+      updateDocumentLink,
+      deleteDocumentLink,
       resetDemoData,
+      showToast,
     ]
   );
 

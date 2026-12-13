@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import {
   ActivityFormModal,
   ArchiveActivityDialog,
@@ -67,9 +67,29 @@ function KegiatanContent() {
     deleteActivity,
   } = useDemoWorkspace();
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(
+    () => searchParams.get("q") ?? ""
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialFilter);
-  const [periodFilter, setPeriodFilter] = useState<string>("all");
+  const [periodFilter, setPeriodFilter] = useState<string>(
+    () => searchParams.get("period") ?? "all"
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (statusFilter === "all") url.searchParams.delete("status");
+    else url.searchParams.set("status", statusFilter);
+
+    if (periodFilter === "all") url.searchParams.delete("period");
+    else url.searchParams.set("period", periodFilter);
+
+    const trimmed = searchQuery.trim();
+    if (!trimmed) url.searchParams.delete("q");
+    else url.searchParams.set("q", trimmed);
+
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+  }, [statusFilter, periodFilter, searchQuery]);
 
   const [formModalState, setFormModalState] = useState<{
     open: boolean;
@@ -135,7 +155,7 @@ function KegiatanContent() {
         canCreateActivity ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sand"
             onClick={() =>
               setFormModalState({ open: true, mode: "create", activity: null })
             }
@@ -190,15 +210,14 @@ function KegiatanContent() {
             </div>
           </div>
 
-          <div className="filter-tabs" role="tablist" aria-label="Filter status kegiatan">
+          <div className="filter-tabs" role="group" aria-label="Filter status kegiatan">
             {filterTabs.map((tab) => {
               const isSelected = statusFilter === tab.value;
               return (
                 <button
                   key={tab.value}
                   type="button"
-                  role="tab"
-                  aria-selected={isSelected}
+                  aria-pressed={isSelected}
                   className={`filter-tab ${isSelected ? "active" : ""}`}
                   onClick={() => setStatusFilter(tab.value)}
                 >
@@ -245,8 +264,14 @@ function KegiatanContent() {
             </button>
           </div>
         ) : runtimeMode === "production_auth" && activitiesLoading && data.activities.length === 0 ? (
-          <div className="empty-state" role="status" aria-live="polite">
-            <p className="empty-desc">Memuat daftar kegiatan ruang kerja...</p>
+          <div className="skeleton-list" role="status" aria-live="polite" aria-label="Memuat daftar kegiatan">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton-row">
+                <div className="skeleton-line lg w-60" />
+                <div className="skeleton-line w-80" />
+                <div className="skeleton-line w-40" />
+              </div>
+            ))}
           </div>
         ) : filteredActivities.length === 0 ? (
           <div className="empty-state">
@@ -459,7 +484,26 @@ function KegiatanContent() {
 
       {runtimeMode === "production_auth" ? (
         <ArchiveActivityDialog
-          activity={archiveTarget}
+          activity={
+            archiveTarget
+              ? (() => {
+                  const meta = getProductionActivityMeta(archiveTarget.id);
+                  const incomplete = meta?.health
+                    ? Math.max(
+                        0,
+                        meta.health.totalNonCancelledTasks -
+                          meta.health.completedTasks
+                      )
+                    : 0;
+                  return {
+                    id: archiveTarget.id,
+                    title: archiveTarget.title,
+                    incompleteTasksCount: incomplete,
+                    overdueTasksCount: meta?.health?.overdueTasks ?? 0,
+                  };
+                })()
+              : null
+          }
           onCancel={() => setArchiveTarget(null)}
           onConfirm={archiveActivity}
         />

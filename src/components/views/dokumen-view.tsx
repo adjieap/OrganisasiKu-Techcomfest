@@ -3,9 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AppShell } from "@/components/app-shell";
-import { useDemoWorkspace } from "@/components/demo-provider";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  DOMAIN_ROLE_LABELS,
+  useDemoWorkspace,
+} from "@/components/demo-provider";
 import {
   AlertIcon,
+  EditIcon,
   ExternalLinkIcon,
   FolderIcon,
   LockIcon,
@@ -14,10 +19,12 @@ import {
   SearchIcon,
   TrashIcon,
 } from "@/components/icons";
+import { DocumentCategoryBadge } from "@/components/status-badges";
 import {
   apiCreateActivityDocument,
   apiDeleteActivityDocument,
   apiListWorkspaceDocuments,
+  apiUpdateActivityDocument,
   DOCUMENT_CATEGORY_LABELS,
   DOCUMENT_VISIBILITY_LABELS,
 } from "@/lib/api/documents";
@@ -31,29 +38,44 @@ import {
   type DocumentVisibility,
 } from "@/types/domain";
 
-function categoryBadgeClass(category: DocumentCategory): string {
-  switch (category) {
-    case "proposal":
-      return "badge badge-info";
-    case "surat":
-      return "badge badge-warn";
-    case "notulen":
-      return "badge badge-ok";
-    case "lpj":
-      return "badge badge-archive";
+function extractDomainHost(rawUrl: string): string | null {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./, "");
+    return host || null;
+  } catch {
+    return null;
   }
 }
 
 function visibilityBadgeClass(visibility: DocumentVisibility): string {
   switch (visibility) {
     case "all_committee":
-      return "badge badge-ok";
+      return "badge badge-neutral";
     case "internal_only":
       return "badge badge-archive";
     case "admin_only":
       return "badge badge-warn";
   }
 }
+
+const DEMO_CATEGORY_MAP: Record<
+  DocumentCategory,
+  "Proposal" | "Surat" | "Notulen" | "LPJ"
+> = {
+  proposal: "Proposal",
+  surat: "Surat",
+  notulen: "Notulen",
+  lpj: "LPJ",
+};
+
+const DEMO_VISIBILITY_MAP: Record<
+  DocumentVisibility,
+  "Seluruh Panitia" | "Internal Organisasi" | "Pengurus & Koordinator"
+> = {
+  all_committee: "Seluruh Panitia",
+  internal_only: "Internal Organisasi",
+  admin_only: "Pengurus & Koordinator",
+};
 
 export default function DokumenView() {
   const {
@@ -65,12 +87,17 @@ export default function DokumenView() {
     reloadActivities,
     canCreateActivity,
     addDocumentLink,
+    updateDocumentLink,
+    deleteDocumentLink,
+    showNotice,
   } = useDemoWorkspace();
 
   const isProduction = runtimeMode === "production_auth";
   const activeWorkspaceId = isProduction ? (activeWorkspace?.id ?? null) : null;
 
-  const [categoryFilter, setCategoryFilter] = useState<"all" | DocumentCategory>("all");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | DocumentCategory>(
+    "all"
+  );
   const [activityFilter, setActivityFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -91,7 +118,24 @@ export default function DokumenView() {
   const [formNotes, setFormNotes] = useState("");
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [deletingDocId, setDeletingDocId] = useState<string | null>(null);
+
+  // Inline edit state
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editCategory, setEditCategory] = useState<DocumentCategory>("proposal");
+  const [editVisibility, setEditVisibility] =
+    useState<DocumentVisibility>("all_committee");
+  const [editUrl, setEditUrl] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Shared delete confirmation state
+  const [deleteTarget, setDeleteTarget] = useState<ActivityDocumentDTO | null>(
+    null
+  );
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const reloadDocuments = useCallback(() => {
     setReloadNonce((n) => n + 1);
@@ -170,8 +214,8 @@ export default function DokumenView() {
             ? "admin_only"
             : "all_committee") as DocumentVisibility,
         notes: "",
-        canEdit: false,
-        canDelete: false,
+        canEdit: canCreateActivity && act.status !== "archived",
+        canDelete: canCreateActivity && act.status !== "archived",
         createdByUserId: "demo",
         creatorName: "Pengurus Demo",
         createdAt: `${doc.updatedAt}T00:00:00.000Z`,
@@ -228,12 +272,23 @@ export default function DokumenView() {
       ? formActivityId
       : (editableActivities[0]?.id ?? "");
 
+  const hasActiveFilter =
+    Boolean(searchQuery.trim()) ||
+    categoryFilter !== "all" ||
+    activityFilter !== "all";
+
+  const activeRoleLabel = activeWorkspace
+    ? DOMAIN_ROLE_LABELS[activeWorkspace.role]
+    : "Anggota";
+
   const handleCreateDocument = async (event: FormEvent) => {
     event.preventDefault();
     if (!activeWorkspace || formSubmitting) return;
 
     if (!effectiveFormActivityId) {
-      setFormError("Buat minimal satu kegiatan aktif sebelum menambahkan tautan dokumen.");
+      setFormError(
+        "Buat minimal satu kegiatan aktif sebelum menambahkan tautan dokumen."
+      );
       return;
     }
     if (formTitle.trim().length < 3) {
@@ -248,28 +303,11 @@ export default function DokumenView() {
     }
 
     if (!isProduction) {
-      const demoCategoryMap: Record<
-        DocumentCategory,
-        "Proposal" | "Surat" | "Notulen" | "LPJ"
-      > = {
-        proposal: "Proposal",
-        surat: "Surat",
-        notulen: "Notulen",
-        lpj: "LPJ",
-      };
-      const demoVisibilityMap: Record<
-        DocumentVisibility,
-        "Seluruh Panitia" | "Internal Organisasi" | "Pengurus & Koordinator"
-      > = {
-        all_committee: "Seluruh Panitia",
-        internal_only: "Internal Organisasi",
-        admin_only: "Pengurus & Koordinator",
-      };
       addDocumentLink(effectiveFormActivityId, {
         title: formTitle.trim(),
-        category: demoCategoryMap[formCategory],
+        category: DEMO_CATEGORY_MAP[formCategory],
         url: formUrl.trim(),
-        visibility: demoVisibilityMap[formVisibility],
+        visibility: DEMO_VISIBILITY_MAP[formVisibility],
       });
       setFormTitle("");
       setFormUrl("");
@@ -297,6 +335,7 @@ export default function DokumenView() {
       setFormUrl("");
       setFormNotes("");
       setShowAddForm(false);
+      showNotice("Tautan dokumen berhasil ditambahkan.");
       reloadDocuments();
       await reloadActivities();
     } catch (error) {
@@ -310,26 +349,92 @@ export default function DokumenView() {
     }
   };
 
-  const handleDeleteDocument = async (doc: ActivityDocumentDTO) => {
-    if (!isProduction || !activeWorkspace || deletingDocId) return;
-    setDeletingDocId(doc.id);
-    setErrorMessage(null);
+  const handleSaveEdit = async (event: FormEvent, doc: ActivityDocumentDTO) => {
+    event.preventDefault();
+    if (editSubmitting) return;
+    if (editTitle.trim().length < 3) {
+      setEditError("Judul dokumen minimal 3 karakter.");
+      return;
+    }
+    if (!isValidExternalHttpUrl(editUrl)) {
+      setEditError(
+        "Masukkan tautan eksternal yang valid (diawali https:// atau http://)."
+      );
+      return;
+    }
+
+    if (!isProduction) {
+      updateDocumentLink(doc.activityId, doc.id, {
+        title: editTitle.trim(),
+        category: DEMO_CATEGORY_MAP[editCategory],
+        url: editUrl.trim(),
+        visibility: DEMO_VISIBILITY_MAP[editVisibility],
+      });
+      setEditingDocId(null);
+      setEditError(null);
+      return;
+    }
+
+    if (!activeWorkspace) return;
+    setEditSubmitting(true);
+    setEditError(null);
     try {
-      await apiDeleteActivityDocument(
+      await apiUpdateActivityDocument(
         activeWorkspace.id,
         doc.activityId,
-        doc.id
+        doc.id,
+        {
+          title: editTitle.trim(),
+          category: editCategory,
+          externalUrl: editUrl.trim(),
+          visibility: editVisibility,
+          notes: editNotes.trim(),
+        }
       );
+      setEditingDocId(null);
+      showNotice("Tautan dokumen berhasil diperbarui.");
       reloadDocuments();
       await reloadActivities();
     } catch (error) {
-      setErrorMessage(
+      setEditError(
+        error instanceof ClientApiError
+          ? error.message
+          : "Gagal memperbarui tautan dokumen."
+      );
+    } finally {
+      setEditSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleteLoading) return;
+    if (!isProduction) {
+      deleteDocumentLink(deleteTarget.activityId, deleteTarget.id);
+      setDeleteTarget(null);
+      setDeleteError(null);
+      return;
+    }
+    if (!activeWorkspace) return;
+    setDeleteLoading(true);
+    setDeleteError(null);
+    try {
+      await apiDeleteActivityDocument(
+        activeWorkspace.id,
+        deleteTarget.activityId,
+        deleteTarget.id
+      );
+      showNotice(`Tautan "${deleteTarget.title}" berhasil dihapus.`);
+      setDeleteTarget(null);
+      reloadDocuments();
+      await reloadActivities();
+    } catch (error) {
+      setDeleteError(
         error instanceof ClientApiError
           ? error.message
           : "Gagal menghapus tautan dokumen."
       );
     } finally {
-      setDeletingDocId(null);
+      setDeleteLoading(false);
     }
   };
 
@@ -338,14 +443,14 @@ export default function DokumenView() {
       title="Cloud Document"
       subtitle={
         activeWorkspace
-          ? `${activeWorkspace.name} · Metadata, kategori & tautan eksternal terpusat`
+          ? `${activeWorkspace.name} · Tautan dokumen administrasi terpusat`
           : "Tautan dokumen administrasi ruang kerja"
       }
       actions={
         canCreateActivity ? (
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sand"
             disabled={editableActivities.length === 0}
             title={
               editableActivities.length === 0
@@ -353,6 +458,7 @@ export default function DokumenView() {
                 : undefined
             }
             onClick={() => {
+              setEditingDocId(null);
               setShowAddForm((prev) => !prev);
               setFormError(null);
             }}
@@ -368,7 +474,7 @@ export default function DokumenView() {
           <LockIcon size={16} style={{ flexShrink: 0 }} />
           <span>
             Anda melihat tautan dokumen yang diizinkan untuk peran{" "}
-            <strong>Anggota Internal</strong> (dokumen khusus admin otomatis
+            <strong>{activeRoleLabel}</strong> (dokumen khusus admin otomatis
             disembunyikan).
           </span>
         </div>
@@ -380,8 +486,8 @@ export default function DokumenView() {
             <div>
               <h2 className="panel-title">Tambah Tautan Cloud Document</h2>
               <p className="panel-subtitle">
-                Hubungkan tautan Google Drive, Google Docs, atau Notion dengan
-                kategori dan kontrol visibilitas peran (tanpa unggah file biner).
+                Cukup tempel tautan Google Drive, Docs, atau Notion — berkas
+                tetap tersimpan aman di penyimpanan Anda.
               </p>
             </div>
           </div>
@@ -519,11 +625,20 @@ export default function DokumenView() {
       ) : null}
 
       <section className="panel" aria-label="Filter Cloud Document">
-        <div className="toolbar">
+        <div
+          className="panel-body"
+          style={{ display: "flex", flexDirection: "column", gap: 14 }}
+        >
           <div className="toolbar-row">
             <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
+              <span className="search-icon" aria-hidden="true">
+                <SearchIcon size={15} />
+              </span>
+              <label htmlFor="search-documents" className="sr-only">
+                Cari dokumen
+              </label>
               <input
+                id="search-documents"
                 type="search"
                 className="input search-input"
                 placeholder="Cari judul dokumen, kegiatan, atau catatan..."
@@ -560,15 +675,18 @@ export default function DokumenView() {
             </div>
           </div>
 
-          <div className="filter-tabs" role="tablist" aria-label="Filter kategori dokumen">
+          <div
+            className="filter-tabs"
+            role="group"
+            aria-label="Filter kategori dokumen"
+          >
             {(["all", ...DOCUMENT_CATEGORIES] as const).map((cat) => {
               const selected = categoryFilter === cat;
               return (
                 <button
                   key={cat}
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
+                  aria-pressed={selected}
                   className={`filter-tab ${selected ? "active" : ""}`}
                   onClick={() => setCategoryFilter(cat)}
                 >
@@ -596,8 +714,8 @@ export default function DokumenView() {
               </span>
             </h2>
             <p className="panel-subtitle">
-              Dokumen tersimpan sebagai metadata &amp; tautan eksternal yang
-              tetap terjaga pada arsip lintas periode.
+              Seluruh tautan Proposal, Surat, Notulen, dan LPJ tetap tersimpan
+              rapi untuk estafet kepengurusan.
             </p>
           </div>
           {isProduction ? (
@@ -627,8 +745,18 @@ export default function DokumenView() {
             </button>
           </div>
         ) : isProduction && loading && allDocuments.length === 0 ? (
-          <div className="empty-state" role="status" aria-live="polite">
-            <p className="empty-desc">Memuat daftar tautan dokumen ruang kerja...</p>
+          <div
+            className="skeleton-list"
+            role="status"
+            aria-live="polite"
+            aria-label="Memuat daftar dokumen"
+          >
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="skeleton-row">
+                <div className="skeleton-line lg w-60" />
+                <div className="skeleton-line w-80" />
+              </div>
+            ))}
           </div>
         ) : filteredDocuments.length === 0 ? (
           <div className="empty-state">
@@ -641,105 +769,313 @@ export default function DokumenView() {
             <p className="empty-desc">
               {allDocuments.length === 0
                 ? "Tautkan Proposal, Surat, Notulen, atau LPJ dari Google Drive agar mudah ditemukan pengurus tanpa menggali grup chat."
-                : "Ubah kata kunci pencarian atau pilih kategori dokumen lain."}
+                : "Ubah kata kunci pencarian atau atur ulang filter kategori dan kegiatan."}
             </p>
+            {hasActiveFilter ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                style={{ marginTop: 8 }}
+                onClick={() => {
+                  setSearchQuery("");
+                  setCategoryFilter("all");
+                  setActivityFilter("all");
+                }}
+              >
+                Atur Ulang Filter
+              </button>
+            ) : null}
           </div>
         ) : (
           <div>
-            {filteredDocuments.map((doc) => (
-              <div key={doc.id} className="doc-row">
-                <div
-                  style={{
-                    minWidth: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 5,
-                    flex: 1,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <span className={categoryBadgeClass(doc.category)}>
-                      {DOCUMENT_CATEGORY_LABELS[doc.category]}
-                    </span>
-                    <span className={visibilityBadgeClass(doc.visibility)}>
-                      {DOCUMENT_VISIBILITY_LABELS[doc.visibility]}
-                    </span>
-                    {doc.isActivityArchived ? (
-                      <span className="badge badge-archive">Arsip</span>
-                    ) : null}
-                    <span style={{ fontSize: "0.9rem", fontWeight: 600 }}>
-                      {doc.title}
-                    </span>
-                  </div>
-                  <div className="deadline-meta tabular-nums">
-                    <Link
-                      href={resolveHref(`/kegiatan/${doc.activityId}`)}
+            {filteredDocuments.map((doc) => {
+              const host = extractDomainHost(doc.externalUrl);
+              const isEditingThis = editingDocId === doc.id;
+              return (
+                <div key={doc.id}>
+                  <div className="doc-row">
+                    <div
                       style={{
-                        color: "var(--accent-forest)",
-                        fontWeight: 550,
-                        textDecoration: "none",
+                        minWidth: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 6,
+                        flex: 1,
                       }}
                     >
-                      {doc.activityTitle}
-                    </Link>
-                    {doc.activityPeriod ? ` · Periode ${doc.activityPeriod}` : ""} ·
-                    Oleh {doc.creatorName} · Diperbarui{" "}
-                    {formatIndonesianDate(doc.updatedAt.slice(0, 10))}
-                  </div>
-                  {doc.notes ? (
-                    <span
-                      style={{
-                        fontSize: "0.78rem",
-                        color: "var(--ink-secondary)",
-                      }}
-                    >
-                      {doc.notes}
-                    </span>
-                  ) : null}
-                </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "baseline",
+                          gap: 8,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: "0.92rem",
+                            fontWeight: 600,
+                            color: "var(--ink-primary)",
+                          }}
+                        >
+                          {doc.title}
+                        </span>
+                        {host ? <span className="doc-domain">{host}</span> : null}
+                      </div>
 
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    flexShrink: 0,
-                  }}
-                >
-                  <a
-                    href={doc.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="doc-link"
-                  >
-                    <span>Buka Tautan</span>
-                    <ExternalLinkIcon size={13} />
-                  </a>
-                  {isProduction && doc.canDelete ? (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title="Hapus tautan dokumen"
-                      aria-label={`Hapus tautan ${doc.title}`}
-                      disabled={deletingDocId === doc.id}
-                      onClick={() => void handleDeleteDocument(doc)}
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 6,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <DocumentCategoryBadge category={doc.category} />
+                        <span className={visibilityBadgeClass(doc.visibility)}>
+                          {DOCUMENT_VISIBILITY_LABELS[doc.visibility]}
+                        </span>
+                        {doc.isActivityArchived ? (
+                          <span className="badge badge-archive">Arsip</span>
+                        ) : null}
+                      </div>
+
+                      <div className="deadline-meta tabular-nums">
+                        <Link
+                          href={resolveHref(`/kegiatan/${doc.activityId}`)}
+                          style={{
+                            color: "var(--accent-forest)",
+                            fontWeight: 600,
+                          }}
+                        >
+                          {doc.activityTitle}
+                        </Link>
+                        {doc.activityPeriod ? ` · Periode ${doc.activityPeriod}` : ""}{" "}
+                        · Oleh {doc.creatorName} · Diperbarui{" "}
+                        {formatIndonesianDate(doc.updatedAt.slice(0, 10))}
+                      </div>
+                      {doc.notes ? (
+                        <span
+                          style={{
+                            fontSize: "0.78rem",
+                            color: "var(--ink-secondary)",
+                          }}
+                        >
+                          {doc.notes}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        flexShrink: 0,
+                      }}
                     >
-                      <TrashIcon size={14} />
-                    </button>
+                      <a
+                        href={doc.externalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-secondary btn-sm"
+                      >
+                        <span>Buka Tautan</span>
+                        <ExternalLinkIcon size={13} />
+                      </a>
+                      {doc.canEdit && !doc.isActivityArchived ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Ubah tautan dokumen"
+                          aria-label={`Ubah tautan ${doc.title}`}
+                          onClick={() => {
+                            if (isEditingThis) {
+                              setEditingDocId(null);
+                              return;
+                            }
+                            setShowAddForm(false);
+                            setEditingDocId(doc.id);
+                            setEditTitle(doc.title);
+                            setEditCategory(doc.category);
+                            setEditVisibility(doc.visibility);
+                            setEditUrl(doc.externalUrl);
+                            setEditNotes(doc.notes ?? "");
+                            setEditError(null);
+                          }}
+                        >
+                          <EditIcon size={14} />
+                        </button>
+                      ) : null}
+                      {doc.canDelete ? (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-danger"
+                          title="Hapus tautan dokumen"
+                          aria-label={`Hapus tautan ${doc.title}`}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(doc);
+                          }}
+                        >
+                          <TrashIcon size={14} />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {isEditingThis ? (
+                    <form
+                      className="inline-edit-box"
+                      onSubmit={(e) => void handleSaveEdit(e, doc)}
+                      noValidate
+                    >
+                      {editError ? (
+                        <div className="inline-form-full field-error" role="alert">
+                          {editError}
+                        </div>
+                      ) : null}
+                      <div className="field-group inline-form-full">
+                        <label
+                          htmlFor={`hub-edit-title-${doc.id}`}
+                          className="field-label"
+                        >
+                          Judul Dokumen
+                        </label>
+                        <input
+                          id={`hub-edit-title-${doc.id}`}
+                          type="text"
+                          className="input"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          disabled={editSubmitting}
+                          required
+                        />
+                      </div>
+                      <div className="field-group">
+                        <label
+                          htmlFor={`hub-edit-cat-${doc.id}`}
+                          className="field-label"
+                        >
+                          Kategori
+                        </label>
+                        <select
+                          id={`hub-edit-cat-${doc.id}`}
+                          className="select"
+                          value={editCategory}
+                          onChange={(e) =>
+                            setEditCategory(e.target.value as DocumentCategory)
+                          }
+                          disabled={editSubmitting}
+                        >
+                          {DOCUMENT_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {DOCUMENT_CATEGORY_LABELS[cat]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label
+                          htmlFor={`hub-edit-vis-${doc.id}`}
+                          className="field-label"
+                        >
+                          Visibilitas
+                        </label>
+                        <select
+                          id={`hub-edit-vis-${doc.id}`}
+                          className="select"
+                          value={editVisibility}
+                          onChange={(e) =>
+                            setEditVisibility(
+                              e.target.value as DocumentVisibility
+                            )
+                          }
+                          disabled={editSubmitting}
+                        >
+                          {DOCUMENT_VISIBILITIES.map((vis) => (
+                            <option key={vis} value={vis}>
+                              {DOCUMENT_VISIBILITY_LABELS[vis]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group inline-form-full">
+                        <label
+                          htmlFor={`hub-edit-url-${doc.id}`}
+                          className="field-label"
+                        >
+                          Tautan Eksternal
+                        </label>
+                        <input
+                          id={`hub-edit-url-${doc.id}`}
+                          type="url"
+                          className="input"
+                          value={editUrl}
+                          onChange={(e) => setEditUrl(e.target.value)}
+                          disabled={editSubmitting}
+                          required
+                        />
+                      </div>
+                      {isProduction ? (
+                        <div className="field-group inline-form-full">
+                          <label
+                            htmlFor={`hub-edit-notes-${doc.id}`}
+                            className="field-label"
+                          >
+                            Catatan Versi (Opsional)
+                          </label>
+                          <input
+                            id={`hub-edit-notes-${doc.id}`}
+                            type="text"
+                            className="input"
+                            value={editNotes}
+                            onChange={(e) => setEditNotes(e.target.value)}
+                            disabled={editSubmitting}
+                          />
+                        </div>
+                      ) : null}
+                      <div className="inline-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={editSubmitting}
+                          onClick={() => setEditingDocId(null)}
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={editSubmitting}
+                        >
+                          {editSubmitting ? "Menyimpan..." : "Simpan Perubahan"}
+                        </button>
+                      </div>
+                    </form>
                   ) : null}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Hapus Tautan Dokumen?"
+        description={`Tautan "${deleteTarget?.title ?? ""}" akan dihapus dari daftar Cloud Document. Berkas asli di Google Drive atau penyimpanan eksternal Anda tidak ikut terhapus.`}
+        confirmLabel="Hapus Tautan"
+        loading={deleteLoading}
+        error={deleteError}
+        onConfirm={() => void handleConfirmDelete()}
+        onClose={() => {
+          if (!deleteLoading) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      />
     </AppShell>
   );
 }

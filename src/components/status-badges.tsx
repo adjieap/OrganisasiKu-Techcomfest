@@ -26,10 +26,17 @@ export function ActivityStatusBadge({ status }: { status: DemoActivityStatus }) 
       : status === "planned"
         ? "badge badge-info"
         : status === "completed"
-          ? "badge badge-ok"
+          ? "badge badge-completed"
           : "badge badge-archive";
 
-  return <span className={className}>{ACTIVITY_STATUS_LABELS[status]}</span>;
+  return (
+    <span className={className}>
+      {status === "active" ? (
+        <span className="badge-dot" aria-hidden="true" />
+      ) : null}
+      {ACTIVITY_STATUS_LABELS[status]}
+    </span>
+  );
 }
 
 export function EventHealthBadge({ health }: { health: EventHealthSummary }) {
@@ -97,12 +104,27 @@ export function EventHealthProgress({
   );
 }
 
-export function DocumentCategoryBadge({ category }: { category: DemoDocumentCategory }) {
+export function DocumentCategoryBadge({
+  category,
+}: {
+  category: DemoDocumentCategory | "proposal" | "surat" | "notulen" | "lpj";
+}) {
+  const normalized = category.toLowerCase();
+  const label =
+    normalized === "proposal"
+      ? "Proposal"
+      : normalized === "surat"
+        ? "Surat"
+        : normalized === "notulen"
+          ? "Notulen"
+          : "LPJ";
   const cls =
-    category === "Proposal"
-      ? "badge badge-info"
-      : category === "LPJ"
-        ? "badge badge-ok"
-        : "badge badge-archive";
-  return <span className={cls}>{category}</span>;
+    normalized === "proposal"
+      ? "badge badge-cat-proposal"
+      : normalized === "surat"
+        ? "badge badge-cat-surat"
+        : normalized === "notulen"
+          ? "badge badge-cat-notulen"
+          : "badge badge-cat-lpj";
+  return <span className={cls}>{label}</span>;
 }
