@@ -12,6 +12,10 @@ import type {
   ActivityTaskDTO,
   WorkspaceDeadlinesOverviewDTO,
 } from "@/types/task";
+import type {
+  MyTasksOverviewDTO,
+  WorkspaceWorkloadOverviewDTO,
+} from "@/types/workload";
 
 export function toEventHealthSummary(
   dto: ActivityHealthSummaryDTO | undefined,
@@ -266,4 +270,61 @@ export async function apiGetWorkspaceDeadlines(
     throw new ClientApiError(err.message, res.status, err.code);
   }
   return (await res.json()) as WorkspaceDeadlinesOverviewDTO;
+}
+
+export async function apiGetWorkspaceWorkload(
+  workspaceId: string,
+  query: { readonly activityId?: string; readonly divisionId?: string } = {},
+  options: { signal?: AbortSignal } = {}
+): Promise<WorkspaceWorkloadOverviewDTO> {
+  const params = new URLSearchParams();
+  if (query.activityId) params.set("activityId", query.activityId);
+  if (query.divisionId) params.set("divisionId", query.divisionId);
+  const qs = params.toString();
+
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/workload${qs ? `?${qs}` : ""}`,
+    {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: options.signal,
+    }
+  );
+  if (!res.ok) {
+    const err = await readTaskErrorMessage(
+      res,
+      "Gagal memuat data pantauan beban kerja."
+    );
+    throw new ClientApiError(err.message, res.status, err.code);
+  }
+  return (await res.json()) as WorkspaceWorkloadOverviewDTO;
+}
+
+export async function apiGetMyWorkspaceTasks(
+  workspaceId: string,
+  query: { readonly activityId?: string } = {},
+  options: { signal?: AbortSignal } = {}
+): Promise<MyTasksOverviewDTO> {
+  const params = new URLSearchParams();
+  if (query.activityId) params.set("activityId", query.activityId);
+  const qs = params.toString();
+
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/my-tasks${qs ? `?${qs}` : ""}`,
+    {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: options.signal,
+    }
+  );
+  if (!res.ok) {
+    const err = await readTaskErrorMessage(
+      res,
+      "Gagal memuat daftar tugas pribadi Anda."
+    );
+    throw new ClientApiError(err.message, res.status, err.code);
+  }
+  return (await res.json()) as MyTasksOverviewDTO;
 }

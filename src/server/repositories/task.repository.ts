@@ -37,6 +37,13 @@ import {
   type WorkspaceDeadlineDTO,
   type WorkspaceDeadlinesOverviewDTO,
 } from "@/types/task";
+import {
+  computeMyTasksOverview,
+  computeWorkspaceWorkloadOverview,
+  type MyTasksOverviewDTO,
+  type RawTaskForWorkload,
+  type WorkspaceWorkloadOverviewDTO,
+} from "@/types/workload";
 
 /**
  * Formats the current calendar date (`YYYY-MM-DD`) in `Asia/Jakarta` (WIB)
@@ -875,4 +882,156 @@ export async function listWorkspaceDeadlinesByAuthorizedContext(
       overdueTasks,
     }),
   };
+}
+
+/**
+ * Returns tenant-isolated workload distribution per PIC across non-archived
+ * activities in the workspace. Optionally filtered by activityId / divisionId.
+ */
+export async function getWorkspaceWorkloadByAuthorizedContext(
+  ctx: WorkspaceMemberRepositoryContext,
+  options: {
+    readonly canRedistribute: boolean;
+    readonly activityId?: string;
+    readonly divisionId?: string;
+    readonly referenceDate?: IsoDateString;
+  }
+): Promise<WorkspaceWorkloadOverviewDTO> {
+  assertVerifiedRepositoryContext(ctx, "workspace_member");
+
+  const referenceDate = options.referenceDate ?? getTodayJakartaIsoDate();
+
+  const [activityRows, divisionRows, taskRows] = await Promise.all([
+    ctx.db
+      .select({
+        id: activity.id,
+        title: activity.title,
+      })
+      .from(activity)
+      .where(
+        and(
+          eq(activity.workspaceId, ctx.auth.workspaceId),
+          isNull(activity.archivedAt),
+          ne(activity.status, "archived")
+        )
+      )
+      .orderBy(asc(activity.startDate), asc(activity.title)),
+    ctx.db
+      .select({
+        id: activityDivision.id,
+        activityId: activityDivision.activityId,
+        name: activityDivision.name,
+      })
+      .from(activityDivision)
+      .innerJoin(activity, eq(activityDivision.activityId, activity.id))
+      .where(
+        and(
+          eq(activityDivision.workspaceId, ctx.auth.workspaceId),
+          eq(activity.workspaceId, ctx.auth.workspaceId),
+          isNull(activity.archivedAt),
+          ne(activity.status, "archived")
+        )
+      )
+      .orderBy(asc(activityDivision.sortOrder), asc(activityDivision.name)),
+    ctx.db
+      .select({
+        id: activityTask.id,
+        activityId: activityTask.activityId,
+        activityTitle: activity.title,
+        divisionId: activityTask.divisionId,
+        divisionName: activityDivision.name,
+        title: activityTask.title,
+        assigneeName: activityTask.assigneeName,
+        assigneeUserId: activityTask.assigneeUserId,
+        dueDate: activityTask.dueDate,
+        status: activityTask.status,
+      })
+      .from(activityTask)
+      .innerJoin(activity, eq(activityTask.activityId, activity.id))
+      .innerJoin(
+        activityDivision,
+        eq(activityTask.divisionId, activityDivision.id)
+      )
+      .where(
+        and(
+          eq(activityTask.workspaceId, ctx.auth.workspaceId),
+          eq(activity.workspaceId, ctx.auth.workspaceId),
+          eq(activityDivision.workspaceId, ctx.auth.workspaceId),
+          isNull(activity.archivedAt),
+          ne(activity.status, "archived"),
+          ne(activityTask.status, "cancelled")
+        )
+      )
+      .orderBy(asc(activityTask.dueDate), asc(activityTask.createdAt)),
+  ]);
+
+  const rawTasks: RawTaskForWorkload[] = taskRows;
+
+  return computeWorkspaceWorkloadOverview({
+    tasks: rawTasks,
+    activities: activityRows,
+    divisions: divisionRows,
+    referenceDate,
+    canRedistribute: options.canRedistribute,
+    activityIdFilter: options.activityId ?? null,
+    divisionIdFilter: options.divisionId ?? null,
+  });
+}
+
+/**
+ * Returns tasks across non-archived activities in the workspace assigned to
+ * the currently authenticated actor (matched by assigneeUserId or exact
+ * normalized assigneeName), strictly tenant-scoped to `ctx.auth.workspaceId`.
+ */
+export async function listMyWorkspaceTasksByAuthorizedContext(
+  ctx: WorkspaceMemberRepositoryContext,
+  options: {
+    readonly canUpdateTaskStatus: boolean;
+    readonly activityId?: string;
+    readonly referenceDate?: IsoDateString;
+  }
+): Promise<MyTasksOverviewDTO> {
+  assertVerifiedRepositoryContext(ctx, "workspace_member");
+
+  const referenceDate = options.referenceDate ?? getTodayJakartaIsoDate();
+
+  const taskRows = await ctx.db
+    .select({
+      id: activityTask.id,
+      activityId: activityTask.activityId,
+      activityTitle: activity.title,
+      divisionId: activityTask.divisionId,
+      divisionName: activityDivision.name,
+      title: activityTask.title,
+      assigneeName: activityTask.assigneeName,
+      assigneeUserId: activityTask.assigneeUserId,
+      dueDate: activityTask.dueDate,
+      status: activityTask.status,
+    })
+    .from(activityTask)
+    .innerJoin(activity, eq(activityTask.activityId, activity.id))
+    .innerJoin(
+      activityDivision,
+      eq(activityTask.divisionId, activityDivision.id)
+    )
+    .where(
+      and(
+        eq(activityTask.workspaceId, ctx.auth.workspaceId),
+        eq(activity.workspaceId, ctx.auth.workspaceId),
+        eq(activityDivision.workspaceId, ctx.auth.workspaceId),
+        isNull(activity.archivedAt),
+        ne(activity.status, "archived"),
+        ne(activityTask.status, "cancelled")
+      )
+    )
+    .orderBy(asc(activityTask.dueDate), asc(activityTask.createdAt));
+
+  return computeMyTasksOverview({
+    tasks: taskRows,
+    actorUserId: ctx.auth.actor.userId,
+    actorName: ctx.auth.actor.name,
+    referenceDate,
+    canUpdateTaskStatus: options.canUpdateTaskStatus,
+    activityIdFilter: options.activityId ?? null,
+  });
 }

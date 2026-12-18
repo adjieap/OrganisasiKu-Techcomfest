@@ -18,11 +18,15 @@ import {
   createDivisionByAuthorizedContext,
   createTaskByAuthorizedContext,
   deleteDivisionByAuthorizedContext,
+  getWorkspaceWorkloadByAuthorizedContext,
+  listMyWorkspaceTasksByAuthorizedContext,
 } from "@/server/repositories/task.repository";
 import {
   createActivityDivision,
   createActivityTask,
   deleteActivityDivision,
+  getMyWorkspaceTasksOverview,
+  getWorkspaceWorkloadOverview,
   updateActivityDivision,
   updateActivityTask,
 } from "@/server/services/task.service";
@@ -351,5 +355,58 @@ describe("Division & Task Repository Governance Invariants", () => {
         status: "todo",
       })
     ).rejects.toThrow(NotFoundError);
+  });
+
+  it("enforces authorization before query validation and rejects forged contexts on workload & my-tasks", async () => {
+    const outsiderDeps = {
+      requireSession: makeSession(MEMBER_ACTOR),
+      getDatabase: () => FAKE_DB,
+      loadMembership: async (): Promise<WorkspaceMembershipLookupRow | null> =>
+        null,
+    };
+
+    // Malformed query must still fail closed with ForbiddenError for non-members (anti-enumeration)
+    await expect(
+      getWorkspaceWorkloadOverview(
+        "ws-foreign",
+        { activityId: "x".repeat(200) },
+        outsiderDeps
+      )
+    ).rejects.toThrow(ForbiddenError);
+
+    await expect(
+      getMyWorkspaceTasksOverview(
+        "ws-foreign",
+        { activityId: "x".repeat(200) },
+        outsiderDeps
+      )
+    ).rejects.toThrow(ForbiddenError);
+
+    // Forged unsealed repository context must be rejected
+    const forgedCtx = {
+      db: FAKE_DB,
+      auth: {
+        actor: ADMIN_ACTOR,
+        workspaceId: "ws-1",
+        workspaceMode: "organization",
+        effectiveRole: "admin_ketua_organisasi",
+        resourceScope: "workspace_member",
+        isArchived: false,
+      },
+    } as unknown as Parameters<typeof getWorkspaceWorkloadByAuthorizedContext>[0];
+
+    await expect(
+      getWorkspaceWorkloadByAuthorizedContext(forgedCtx, {
+        canRedistribute: true,
+        referenceDate: "2026-05-15",
+      })
+    ).rejects.toThrow(ForbiddenError);
+
+    await expect(
+      listMyWorkspaceTasksByAuthorizedContext(forgedCtx, {
+        canUpdateTaskStatus: true,
+        referenceDate: "2026-05-15",
+      })
+    ).rejects.toThrow(ForbiddenError);
   });
 });

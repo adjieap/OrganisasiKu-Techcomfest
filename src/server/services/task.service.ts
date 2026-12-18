@@ -7,6 +7,10 @@ import {
   updateTaskSchema,
 } from "@/lib/validation/task";
 import {
+  myTasksQuerySchema,
+  workloadQuerySchema,
+} from "@/lib/validation/workload";
+import {
   authorizeActivityListRead,
   authorizeActivityRead,
   authorizeActivityWrite,
@@ -16,7 +20,9 @@ import {
   createDivisionByAuthorizedContext,
   createTaskByAuthorizedContext,
   deleteDivisionByAuthorizedContext,
+  getWorkspaceWorkloadByAuthorizedContext,
   listDivisionsByAuthorizedContext,
+  listMyWorkspaceTasksByAuthorizedContext,
   listTasksByAuthorizedContext,
   listWorkspaceDeadlinesByAuthorizedContext,
   updateDivisionByAuthorizedContext,
@@ -27,6 +33,10 @@ import type {
   ActivityTaskDTO,
   WorkspaceDeadlinesOverviewDTO,
 } from "@/types/task";
+import type {
+  MyTasksOverviewDTO,
+  WorkspaceWorkloadOverviewDTO,
+} from "@/types/workload";
 
 export type TaskServiceDeps = ActivityAuthorizerDeps;
 
@@ -167,4 +177,62 @@ export async function getWorkspaceDeadlinesOverview(
 ): Promise<WorkspaceDeadlinesOverviewDTO> {
   const { db, auth } = await authorizeActivityListRead(workspaceId, deps);
   return listWorkspaceDeadlinesByAuthorizedContext({ db, auth }, { limit });
+}
+
+export async function getWorkspaceWorkloadOverview(
+  workspaceId: string,
+  rawQuery: { readonly activityId?: string; readonly divisionId?: string } = {},
+  deps: TaskServiceDeps = {}
+): Promise<WorkspaceWorkloadOverviewDTO> {
+  const { db, auth, canManageActivities } = await authorizeActivityListRead(
+    workspaceId,
+    deps
+  );
+
+  const parsed = workloadQuerySchema.safeParse({
+    activityId: rawQuery.activityId || undefined,
+    divisionId: rawQuery.divisionId || undefined,
+  });
+  if (!parsed.success) {
+    throw new ValidationError(
+      parsed.error.issues[0]?.message ?? "Parameter filter beban kerja tidak valid."
+    );
+  }
+
+  return getWorkspaceWorkloadByAuthorizedContext(
+    { db, auth },
+    {
+      canRedistribute: canManageActivities,
+      activityId: parsed.data.activityId,
+      divisionId: parsed.data.divisionId,
+    }
+  );
+}
+
+export async function getMyWorkspaceTasksOverview(
+  workspaceId: string,
+  rawQuery: { readonly activityId?: string } = {},
+  deps: TaskServiceDeps = {}
+): Promise<MyTasksOverviewDTO> {
+  const { db, auth, canManageActivities } = await authorizeActivityListRead(
+    workspaceId,
+    deps
+  );
+
+  const parsed = myTasksQuerySchema.safeParse({
+    activityId: rawQuery.activityId || undefined,
+  });
+  if (!parsed.success) {
+    throw new ValidationError(
+      parsed.error.issues[0]?.message ?? "Parameter filter tugas saya tidak valid."
+    );
+  }
+
+  return listMyWorkspaceTasksByAuthorizedContext(
+    { db, auth },
+    {
+      canUpdateTaskStatus: canManageActivities,
+      activityId: parsed.data.activityId,
+    }
+  );
 }

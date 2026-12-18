@@ -10,9 +10,11 @@ import {
 } from "./demo-provider";
 import {
   AlertIcon,
+  BarChartIcon,
   BrandMarkIcon,
   CalendarIcon,
   CheckIcon,
+  CheckSquareIcon,
   ChevronDownIcon,
   CloseIcon,
   DashboardIcon,
@@ -210,6 +212,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const totalActivitiesCount = data.activities.length;
 
   const dashboardHref = resolveHref("/");
+  const myTasksHref = resolveHref("/tugas-saya");
+  const workloadHref = resolveHref("/beban-kerja");
   const kegiatanHref = resolveHref("/kegiatan");
   const membersHref = resolveHref("/anggota");
   const documentsHref = resolveHref("/dokumen");
@@ -217,6 +221,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const settingsHref = resolveHref("/pengaturan");
 
   const isDashboard = pathname === dashboardHref;
+  const isMyTasks = pathname === myTasksHref;
+  const isWorkload = pathname === workloadHref;
   const isKegiatanList = pathname === kegiatanHref;
   const isMembers = pathname === membersHref;
   const isDocuments = pathname === documentsHref;
@@ -371,6 +377,30 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             <span className="nav-link-left">
               <DashboardIcon size={16} />
               <span>Dashboard</span>
+            </span>
+          </Link>
+
+          <Link
+            href={myTasksHref}
+            className={`nav-link ${isMyTasks ? "active" : ""}`}
+            aria-current={isMyTasks ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <CheckSquareIcon size={16} />
+              <span>Tugas Saya</span>
+            </span>
+          </Link>
+
+          <Link
+            href={workloadHref}
+            className={`nav-link ${isWorkload ? "active" : ""}`}
+            aria-current={isWorkload ? "page" : undefined}
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <span className="nav-link-left">
+              <BarChartIcon size={16} />
+              <span>Pantauan Beban</span>
             </span>
           </Link>
 

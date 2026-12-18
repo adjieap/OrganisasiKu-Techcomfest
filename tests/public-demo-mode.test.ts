@@ -12,6 +12,8 @@ import { resolveAppRuntimeMode } from "@/lib/env/runtime-mode";
 const PUBLIC_DEMO_FILES = [
   "src/app/demo/layout.tsx",
   "src/app/demo/page.tsx",
+  "src/app/demo/beban-kerja/page.tsx",
+  "src/app/demo/tugas-saya/page.tsx",
   "src/app/demo/kegiatan/page.tsx",
   "src/app/demo/kegiatan/[id]/page.tsx",
   "src/app/demo/anggota/page.tsx",
@@ -37,6 +39,12 @@ describe("Public No-Login Demo Mode (/demo/*)", () => {
       "/demo/kegiatan?status=archived"
     );
     expect(resolveDemoRouteHref("/demo", "/dokumen")).toBe("/demo/dokumen");
+    expect(resolveDemoRouteHref("/demo", "/beban-kerja")).toBe(
+      "/demo/beban-kerja"
+    );
+    expect(resolveDemoRouteHref("/demo", "/tugas-saya")).toBe(
+      "/demo/tugas-saya"
+    );
     expect(resolveDemoRouteHref("/demo", "/template")).toBe("/demo/template");
     expect(resolveDemoRouteHref("/demo", "/anggota")).toBe("/demo/anggota");
     expect(resolveDemoRouteHref("/demo", "/pengaturan")).toBe(

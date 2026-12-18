@@ -186,6 +186,26 @@ const LANDING_MODULES: readonly ModuleItem[] = [
     ],
   },
   {
+    id: "workload",
+    label: "Pantauan Beban",
+    title: "Pantauan Beban Kerja & Tugas Saya Lintas Kegiatan",
+    description:
+      "Bantu pengurus melihat distribusi tugas aktif, tenggat 7 hari ke depan, dan tugas terlambat per PIC—agar penugasan tidak menumpuk pada segelintir anggota.",
+    demoHref: "/demo/beban-kerja",
+    demoLabel: "Buka Pantauan Beban",
+    bullets: [
+      "Indikator heuristik beban tugas (Ringan, Terukur, Padat) — bukan diagnosis medis.",
+      "Admin dapat meredistribusi PIC atau mengatur ulang tenggat dalam satu layar.",
+      "Tampilan Tugas Saya lintas kegiatan membantu anggota fokus pada prioritas pribadi.",
+    ],
+    previewTitle: "Pantauan Beban Kerja · Distribusi PIC",
+    previewRows: [
+      { left: "Clara Wijaya · 1 terlambat", right: "Perlu Redistribusi", tone: "warn" },
+      { left: "Alya Azzahra · 2 tugas aktif", right: "Beban Terukur", tone: "ok" },
+      { left: "Ilham Ramadhan · 1 tugas (6 hari)", right: "Beban Ringan", tone: "ok" },
+    ],
+  },
+  {
     id: "independent",
     label: "Mode Independen",
     title: "Ruang Kerja Khusus Kepanitiaan Independen",
@@ -293,82 +313,6 @@ interface VideoChapter {
   readonly label: string;
 }
 
-interface PlanTier {
-  readonly id: "free" | "big" | "max";
-  readonly name: string;
-  readonly tagline: string;
-  readonly capacityLabel: string;
-  readonly monthlyPrice: string;
-  readonly yearlyPrice: string;
-  readonly yearlyHint: string;
-  readonly featured?: boolean;
-  readonly badgeLabel?: string;
-  readonly features: readonly string[];
-  readonly ctaLabel: string;
-  readonly ctaHref: string;
-}
-
-const LANDING_PLANS: readonly PlanTier[] = [
-  {
-    id: "free",
-    name: "Free",
-    tagline: "Untuk kepanitiaan kecil, divisi proyek, atau tim inti baru mulai.",
-    capacityLabel: "1–10 anggota",
-    monthlyPrice: "Rp0",
-    yearlyPrice: "Rp0",
-    yearlyHint: "Gratis selamanya untuk tim kecil",
-    features: [
-      "Ruang kerja Organisasi atau Kepanitiaan Independen",
-      "Task and Monitoring & perhitungan Event Health",
-      "Cloud Document (tautan Google Drive / Docs / Notion)",
-      "Pustaka 8 Template Administrasi Mahasiswa Indonesia",
-      "Arsip In-App hanya-baca untuk estafet pengurus",
-    ],
-    ctaLabel: "Mulai Gratis",
-    ctaHref: "/register",
-  },
-  {
-    id: "big",
-    name: "Big",
-    tagline:
-      "Ideal untuk Himpunan Mahasiswa, UKM, dan BEM fakultas dengan multi program kerja.",
-    capacityLabel: "11–80 anggota",
-    monthlyPrice: "Rp39.000",
-    yearlyPrice: "Rp390.000",
-    yearlyHint: "Hemat 2 bulan dibanding tagihan bulanan",
-    featured: true,
-    badgeLabel: "Rekomendasi Ormawa",
-    features: [
-      "Seluruh fitur paket Free tanpa batas program kerja",
-      "Kapasitas hingga 80 anggota aktif & multi-Admin",
-      "Isolasi peran panitia eksternal per kegiatan",
-      "Kontrol visibilitas Cloud Document per tingkat peran",
-      "Prioritas onboarding & pendampingan estafet periode",
-    ],
-    ctaLabel: "Coba Akses Awal Gratis",
-    ctaHref: "/register",
-  },
-  {
-    id: "max",
-    name: "Max",
-    tagline:
-      "Untuk BEM universitas, Senat Mahasiswa, dan rangkaian acara besar lintas fakultas.",
-    capacityLabel: "81+ anggota",
-    monthlyPrice: "Rp79.000",
-    yearlyPrice: "Rp790.000",
-    yearlyHint: "Hemat 2 bulan untuk kepengurusan setahun penuh",
-    features: [
-      "Seluruh fitur paket Big untuk organisasi skala kampus",
-      "Kapasitas 81+ anggota lintas departemen & panitia",
-      "Multi-workspace terisolasi untuk tiap kepanitiaan besar",
-      "Kesiapan ekspor laporan kegiatan & ringkasan periode (tahap lanjut)",
-      "Dukungan penuh transisi kepengurusan tahunan",
-    ],
-    ctaLabel: "Jelajahi Mode Demo",
-    ctaHref: "/demo",
-  },
-];
-
 const DEMO_VIDEO_CHAPTERS: readonly VideoChapter[] = [
   { id: "ch-login", timeLabel: "0:04", seconds: 4, label: "Masuk & Sesi Aman" },
   { id: "ch-dash", timeLabel: "0:12", seconds: 12, label: "Dashboard & Workspace" },
@@ -426,9 +370,6 @@ export default function LandingView({
   );
   const [openFaqId, setOpenFaqId] = useState<string | null>(
     LANDING_FAQS[0]!.id
-  );
-  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
-    "monthly"
   );
   const [motionReady, setMotionReady] = useState(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
@@ -554,23 +495,6 @@ export default function LandingView({
     stage.style.setProperty("--my", "0px");
   };
 
-  const handlePlanMouseMove = (event: MouseEvent<HTMLDivElement>) => {
-    const card = event.currentTarget.querySelector<HTMLElement>(".lp-plan-card");
-    if (!card) return;
-    const rect = card.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
-    const y = ((event.clientY - rect.top) / Math.max(rect.height, 1)) * 100;
-    card.style.setProperty("--px", `${Math.max(0, Math.min(100, x)).toFixed(1)}%`);
-    card.style.setProperty("--py", `${Math.max(0, Math.min(100, y)).toFixed(1)}%`);
-  };
-
-  const handlePlanMouseLeave = (event: MouseEvent<HTMLDivElement>) => {
-    const card = event.currentTarget.querySelector<HTMLElement>(".lp-plan-card");
-    if (!card) return;
-    card.style.setProperty("--px", "50%");
-    card.style.setProperty("--py", "0%");
-  };
-
   const handlePlayDemoVideo = () => {
     const video = videoRef.current;
     if (!video) return;
@@ -676,9 +600,6 @@ export default function LandingView({
             <a href="#peran" className="lp-nav-link">
               Peran
             </a>
-            <a href="#paket" className="lp-nav-link">
-              Paket
-            </a>
           </nav>
 
           <Link
@@ -767,13 +688,6 @@ export default function LandingView({
             >
               Skenario Peran
             </a>
-            <a
-              href="#paket"
-              className="lp-nav-link"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              Rancangan Paket
-            </a>
             <div style={{ display: "flex", flexDirection: "column", gap: 8, paddingTop: 6 }}>
               <Link
                 href="/demo"
@@ -828,21 +742,23 @@ export default function LandingView({
                   <span className="lp-draft-handle tr" aria-hidden="true" />
                   <span className="lp-draft-handle bl" aria-hidden="true" />
                   <span className="lp-draft-handle br" aria-hidden="true" />
-                  Kelola
+                  Organisasi
                 </span>
                 <br />
-                Program Kerja
+                Lebih Produktif,
                 <br />
-                &amp; Panitia
+                Anggota Lebih
                 <br />
-                Lebih Rapi
+                Seimbang.
               </h1>
 
               <p className="lp-hero-desc">
-                Satu ruang kerja operasional untuk BEM, Himpunan, UKM, dan
-                panitia independen—menyatukan divisi kustom, tenggat tugas,{" "}
-                <strong>Event Health</strong>, serta tautan{" "}
-                <strong>Cloud Document</strong> Google Drive dalam satu tempat.
+                Ruang kerja operasional untuk BEM, Himpunan, UKM, dan kepanitiaan
+                mahasiswa—merapikan beban administratif, tenggat yang bertumpuk,
+                dan dokumen tercecer lewat <strong>Event Health</strong>,{" "}
+                <strong>Pantauan Beban Kerja</strong>, serta{" "}
+                <strong>Cloud Document</strong> demi produktivitas dan keseimbangan
+                digital setiap anggota.
               </p>
 
               <div className="lp-hero-cta-row">
@@ -864,7 +780,7 @@ export default function LandingView({
               <p className="lp-hero-reassurance">
                 <span>
                   <CheckIcon size={14} style={{ color: "var(--lp-forest)" }} />
-                  Langsung jelajahi di browser
+                  Pantau beban tugas &amp; tenggat secara terukur
                 </span>
                 <span>
                   <CheckIcon size={14} style={{ color: "var(--lp-forest)" }} />
@@ -906,7 +822,7 @@ export default function LandingView({
               </div>
 
               <SunburstSeal
-                strong="Gratis"
+                strong="Demo"
                 sub="Tanpa Login"
                 variant="sand"
                 className="ambient-float"
@@ -1562,7 +1478,7 @@ export default function LandingView({
                     href={isAuthenticated ? "/" : "/register"}
                     className="lp-btn-outline on-forest"
                   >
-                    {isAuthenticated ? "Kembali ke Dashboard" : "Buat Workspace Gratis"}
+                    {isAuthenticated ? "Kembali ke Dashboard" : "Mulai Ruang Kerja"}
                   </Link>
                 </div>
               </div>
@@ -1640,171 +1556,7 @@ export default function LandingView({
           </div>
         </section>
 
-        {/* ---------- Section 5b: Rancangan 3 Paket Kapasitas ---------- */}
-        <section
-          id="paket"
-          className="lp-plans-section"
-          aria-labelledby="lp-plans-heading"
-        >
-          <div className="lp-container">
-            <div className="lp-plans-header" data-reveal="">
-              <div>
-                <h2
-                  id="lp-plans-heading"
-                  className="lp-section-heading"
-                  style={{ marginBottom: 10 }}
-                >
-                  Rancangan Paket Sesuai Skala Organisasi
-                </h2>
-                <p className="lp-modules-intro">
-                  Bandingkan tiga kapasitas ruang kerja untuk tim kecil hingga
-                  organisasi kampus berskala besar. Saat ini seluruh fitur MVP
-                  dapat dipakai gratis tanpa kartu kredit selama tahap uji coba.
-                </p>
-              </div>
-
-              <div className="lp-billing-toggle-wrap">
-                <div
-                  className="lp-billing-toggle"
-                  role="group"
-                  aria-label="Pilih periode simulasi biaya paket"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={billingCycle === "monthly"}
-                    className={`lp-billing-btn ${
-                      billingCycle === "monthly" ? "active" : ""
-                    }`}
-                    onClick={() => setBillingCycle("monthly")}
-                  >
-                    Bulanan
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={billingCycle === "yearly"}
-                    className={`lp-billing-btn ${
-                      billingCycle === "yearly" ? "active" : ""
-                    }`}
-                    onClick={() => setBillingCycle("yearly")}
-                  >
-                    <span>Tahunan</span>
-                    <span className="lp-billing-save">Hemat 2 bln</span>
-                  </button>
-                </div>
-                <span className="lp-plans-pilot-note">
-                  Pratinjau skema paket · Akses pilot saat ini Rp0
-                </span>
-              </div>
-            </div>
-
-            <div className="lp-plans-grid" data-reveal="">
-              {LANDING_PLANS.map((plan) => {
-                const displayPrice =
-                  billingCycle === "monthly"
-                    ? plan.monthlyPrice
-                    : plan.yearlyPrice;
-                const priceUnit =
-                  plan.id === "free"
-                    ? "/ selamanya"
-                    : billingCycle === "monthly"
-                      ? "/ bulan"
-                      : "/ tahun";
-
-                return (
-                  <div
-                    key={plan.id}
-                    className="lp-plan-slot"
-                    onMouseMove={handlePlanMouseMove}
-                    onMouseLeave={handlePlanMouseLeave}
-                  >
-                    <article
-                      className={`lp-plan-card ${
-                        plan.featured ? "featured" : ""
-                      }`}
-                    >
-                      <span className="lp-plan-sheen" aria-hidden="true" />
-                      <span className="lp-plan-corner tl" aria-hidden="true" />
-                      <span className="lp-plan-corner tr" aria-hidden="true" />
-                      <span className="lp-plan-corner bl" aria-hidden="true" />
-                      <span className="lp-plan-corner br" aria-hidden="true" />
-
-                      <div className="lp-plan-top">
-                        <div className="lp-plan-name-row">
-                          <h3 className="lp-plan-name">{plan.name}</h3>
-                          {plan.badgeLabel ? (
-                            <span className="lp-plan-featured-badge">
-                              {plan.badgeLabel}
-                            </span>
-                          ) : (
-                            <span className="lp-plan-cap-pill">
-                              {plan.capacityLabel}
-                            </span>
-                          )}
-                        </div>
-                        {plan.badgeLabel ? (
-                          <span className="lp-plan-cap-pill on-forest">
-                            {plan.capacityLabel}
-                          </span>
-                        ) : null}
-                        <p className="lp-plan-tagline">{plan.tagline}</p>
-                      </div>
-
-                      <div className="lp-plan-price-block">
-                        <div className="lp-plan-price-row">
-                          <span
-                            key={`${plan.id}-${billingCycle}`}
-                            className="lp-plan-price tabular-nums"
-                          >
-                            {displayPrice}
-                          </span>
-                          <span className="lp-plan-unit">{priceUnit}</span>
-                        </div>
-                        <span className="lp-plan-price-hint">
-                          {plan.yearlyHint}
-                        </span>
-                      </div>
-
-                      <ul className="lp-plan-features">
-                        {plan.features.map((feat) => (
-                          <li key={feat} className="lp-plan-feature-item">
-                            <span className="lp-plan-check" aria-hidden="true">
-                              <CheckIcon size={12} />
-                            </span>
-                            <span>{feat}</span>
-                          </li>
-                        ))}
-                      </ul>
-
-                      <div className="lp-plan-footer">
-                        <Link
-                          href={
-                            isAuthenticated && plan.ctaHref === "/register"
-                              ? "/"
-                              : plan.ctaHref
-                          }
-                          className={
-                            plan.featured
-                              ? "lp-btn-sand lp-plan-cta"
-                              : "lp-btn-outline lp-plan-cta"
-                          }
-                        >
-                          <span>
-                            {isAuthenticated && plan.ctaHref === "/register"
-                              ? "Buka Dashboard"
-                              : plan.ctaLabel}
-                          </span>
-                          <ArrowRightIcon size={14} />
-                        </Link>
-                      </div>
-                    </article>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* ---------- Section 5c: Concise First-Timer FAQ ---------- */}
+        {/* ---------- Section 5b: Concise First-Timer FAQ ---------- */}
         <section
           id="faq"
           className="lp-faq-section"
@@ -1936,9 +1688,6 @@ export default function LandingView({
                 </li>
                 <li>
                   <a href="#peran">Kontrol Akses Peran</a>
-                </li>
-                <li>
-                  <a href="#paket">Rancangan Paket</a>
                 </li>
               </ul>
             </div>

@@ -84,9 +84,14 @@ import {
   type DocumentVisibility,
 } from "@/types/domain";
 import type { ActivityDivisionDTO, ActivityTaskDTO } from "@/types/task";
+import { buildSupportiveEventHealthGuidance } from "@/types/workload";
 
 type DetailSectionTab = "tasks" | "documents" | "committee";
 type TaskUrgencyFilter = "all" | "overdue" | "open" | "done";
+
+function isSimulatedDemoDocUrl(rawUrl: string): boolean {
+  return rawUrl.includes("drive.google.com/file/d/demo-");
+}
 
 function extractDomainHost(rawUrl: string): string | null {
   try {
@@ -542,6 +547,45 @@ function KegiatanDetailContent() {
     (t) => t.status === "todo" || t.status === "in_progress"
   ).length;
   const doneTasksCount = activity.tasks.filter((t) => t.status === "done").length;
+
+  const concentratedAssignee = (() => {
+    const activeTasks = activity.tasks.filter(
+      (t) => t.status === "todo" || t.status === "in_progress"
+    );
+    if (activeTasks.length < 4) return null;
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const task of activeTasks) {
+      const key = task.assigneeName.trim().toLowerCase();
+      if (!key) continue;
+      const existing = counts.get(key) ?? {
+        name: task.assigneeName.trim(),
+        count: 0,
+      };
+      existing.count += 1;
+      counts.set(key, existing);
+    }
+    let top: { name: string; count: number } | null = null;
+    for (const entry of counts.values()) {
+      if (!top || entry.count > top.count) top = entry;
+    }
+    if (top && top.count / activeTasks.length >= 0.6) {
+      return {
+        name: top.name,
+        activeCount: top.count,
+        totalActive: activeTasks.length,
+      };
+    }
+    return null;
+  })();
+
+  const supportiveGuidance = buildSupportiveEventHealthGuidance({
+    isArchived,
+    nonCancelledCount: health.nonCancelledCount,
+    completedCount: health.completedCount,
+    overdueCount: health.overdueIncompleteCount,
+    completionPercentage: health.completionPercentage,
+    concentratedAssignee,
+  });
 
   const filteredTasks = activity.tasks.filter((task) => {
     if (selectedDivisionId !== "all" && task.divisionId !== selectedDivisionId) {
@@ -1214,6 +1258,31 @@ function KegiatanDetailContent() {
                 ) : null}
               </div>
             </div>
+          </div>
+
+          <div
+            className={`guidance-box ${supportiveGuidance.tone}`}
+            role="note"
+            aria-label="Rekomendasi langkah koordinasi Event Health"
+          >
+            <div className="guidance-box-head">
+              <strong className="guidance-box-title">
+                {supportiveGuidance.headline}
+              </strong>
+              {!isArchived ? (
+                <Link
+                  href={resolveHref("/beban-kerja")}
+                  className="btn btn-secondary btn-sm"
+                >
+                  Buka Pantauan Beban
+                </Link>
+              ) : null}
+            </div>
+            <ul className="guidance-box-list">
+              {supportiveGuidance.suggestions.map((tip) => (
+                <li key={tip}>{tip}</li>
+              ))}
+            </ul>
           </div>
         </div>
       </section>
@@ -2233,6 +2302,8 @@ function KegiatanDetailContent() {
                   ? DOCUMENT_VISIBILITY_LABELS[prodDoc.visibility]
                   : doc.visibility;
                 const host = extractDomainHost(doc.url);
+                const isSimulatedDoc =
+                  !isProduction && isSimulatedDemoDocUrl(doc.url);
                 const isEditingThis = editingDocId === doc.id;
                 const canDeleteDoc = isProduction
                   ? Boolean(prodDoc?.canDelete)
@@ -2281,6 +2352,14 @@ function KegiatanDetailContent() {
                           <span className="badge badge-neutral">
                             {visibilityLabel}
                           </span>
+                          {isSimulatedDoc ? (
+                            <span
+                              className="badge badge-archive"
+                              title="Tautan contoh khusus Mode Demo (bukan berkas Google Drive sungguhan)"
+                            >
+                              Tautan Simulasi
+                            </span>
+                          ) : null}
                           <span className="deadline-meta tabular-nums">
                             Diperbarui {formatIndonesianDate(doc.updatedAt)}
                           </span>
@@ -2305,15 +2384,29 @@ function KegiatanDetailContent() {
                           flexShrink: 0,
                         }}
                       >
-                        <a
-                          href={doc.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-secondary btn-sm"
-                        >
-                          <span>Buka</span>
-                          <ExternalLinkIcon size={13} />
-                        </a>
+                        {isSimulatedDoc ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() =>
+                              showNotice(
+                                `"${doc.title}" menggunakan tautan simulasi Mode Demo. Tambahkan tautan HTTPS Anda sendiri untuk membuka dokumen langsung.`
+                              )
+                            }
+                          >
+                            <span>Simulasi</span>
+                          </button>
+                        ) : (
+                          <a
+                            href={doc.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <span>Buka</span>
+                            <ExternalLinkIcon size={13} />
+                          </a>
+                        )}
                         {canEdit && !isArchived ? (
                           <button
                             type="button"

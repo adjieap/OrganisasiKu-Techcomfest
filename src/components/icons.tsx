@@ -284,3 +284,23 @@ export function FileTextIcon({ size = 17, ...props }: IconProps) {
     </svg>
   );
 }
+
+export function BarChartIcon({ size = 17, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M4 20V11" />
+      <path d="M10 20V5" />
+      <path d="M16 20v-7" />
+      <path d="M20 20H3" />
+    </svg>
+  );
+}
+
+export function CheckSquareIcon({ size = 17, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d="m8.5 12 2.4 2.4 4.8-4.8" />
+    </svg>
+  );
+}

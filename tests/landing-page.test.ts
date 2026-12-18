@@ -19,28 +19,37 @@ describe("Public Landing Page Integrity & Product Truth", () => {
     expect(landingPageSource).toContain("LandingView");
   });
 
-  it("honors PRODUCT.md truth boundaries (primary /demo CTA, role scenarios, no fake claims)", () => {
+  it("honors TECHCOMFEST 2027 P0 compliance and Digital Wellbeing narrative (no commercial pricing, primary /demo CTA)", () => {
     const viewSource = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/views/landing-view.tsx"),
       "utf8"
     );
+    const cssSource = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/views/landing.css"),
+      "utf8"
+    );
 
     expect(viewSource).toContain('href="/demo"');
+    expect(viewSource).toContain("/demo/beban-kerja");
     expect(viewSource).toContain('href="/register"');
     expect(viewSource).toContain('href="/login"');
+    expect(viewSource).toContain("Organisasi");
+    expect(viewSource).toContain("Lebih Produktif");
+    expect(viewSource).toContain("Anggota Lebih");
+    expect(viewSource).toContain("Seimbang.");
     expect(viewSource).toContain("Event Health");
     expect(viewSource).toContain("Cloud Document");
     expect(viewSource).toContain("Admin / Ketua Organisasi");
     expect(viewSource).toContain("Ketua Panitia Independen");
 
-    // Approved 3-tier preview section (#paket) must stay transparently labeled as pilot-free
-    expect(viewSource).toContain('id="paket"');
-    expect(viewSource).toContain("Pratinjau skema paket");
-
-    // Must not fabricate discounts, fake checkout flows, or excluded MVP AI claims
-    expect(viewSource).not.toMatch(/30%\s*OFF/i);
+    // P0 Compliance (Rule G.5): must contain ZERO commercial package/pricing offers or promotional CTAs
+    expect(viewSource).not.toContain('id="paket"');
+    expect(viewSource).not.toContain('href="#paket"');
+    expect(viewSource).not.toMatch(/Rp\s?39\.000|Rp\s?79\.000/i);
+    expect(viewSource).not.toMatch(/Hemat\s+2\s+bln|30%\s*OFF/i);
     expect(viewSource).not.toMatch(/Smart AI-Assistant/i);
     expect(viewSource).not.toMatch(/checkout|midtrans|stripe/i);
+    expect(cssSource).not.toContain(".lp-plans-grid");
   });
 
   it("ships static feature demo video, poster asset, and reduced-motion-safe scroll reveal", () => {

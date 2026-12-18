@@ -47,6 +47,10 @@ function extractDomainHost(rawUrl: string): string | null {
   }
 }
 
+function isSimulatedDemoDocUrl(rawUrl: string): boolean {
+  return rawUrl.includes("drive.google.com/file/d/demo-");
+}
+
 function visibilityBadgeClass(visibility: DocumentVisibility): string {
   switch (visibility) {
     case "all_committee":
@@ -790,6 +794,8 @@ export default function DokumenView() {
           <div>
             {filteredDocuments.map((doc) => {
               const host = extractDomainHost(doc.externalUrl);
+              const isSimulatedDoc =
+                !isProduction && isSimulatedDemoDocUrl(doc.externalUrl);
               const isEditingThis = editingDocId === doc.id;
               return (
                 <div key={doc.id}>
@@ -835,6 +841,14 @@ export default function DokumenView() {
                         <span className={visibilityBadgeClass(doc.visibility)}>
                           {DOCUMENT_VISIBILITY_LABELS[doc.visibility]}
                         </span>
+                        {isSimulatedDoc ? (
+                          <span
+                            className="badge badge-archive"
+                            title="Tautan contoh khusus Mode Demo (bukan berkas Google Drive sungguhan)"
+                          >
+                            Tautan Simulasi
+                          </span>
+                        ) : null}
                         {doc.isActivityArchived ? (
                           <span className="badge badge-archive">Arsip</span>
                         ) : null}
@@ -874,15 +888,29 @@ export default function DokumenView() {
                         flexShrink: 0,
                       }}
                     >
-                      <a
-                        href={doc.externalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-secondary btn-sm"
-                      >
-                        <span>Buka Tautan</span>
-                        <ExternalLinkIcon size={13} />
-                      </a>
+                      {isSimulatedDoc ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            showNotice(
+                              `"${doc.title}" adalah tautan simulasi Mode Demo. Tambahkan tautan HTTPS Anda sendiri untuk menguji pembukaan dokumen langsung.`
+                            )
+                          }
+                        >
+                          <span>Simulasi Demo</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={doc.externalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary btn-sm"
+                        >
+                          <span>Buka Tautan</span>
+                          <ExternalLinkIcon size={13} />
+                        </a>
+                      )}
                       {doc.canEdit && !doc.isActivityArchived ? (
                         <button
                           type="button"

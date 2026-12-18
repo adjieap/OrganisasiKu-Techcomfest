@@ -474,6 +474,22 @@ export default function DashboardPage() {
                 ))}
               </div>
             )}
+            <div className="panel-footer" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+              <Link
+                href={resolveHref("/tugas-saya")}
+                className="btn btn-secondary btn-sm"
+              >
+                <span>Tugas Saya</span>
+                <ArrowRightIcon size={13} />
+              </Link>
+              <Link
+                href={resolveHref("/beban-kerja")}
+                className="btn btn-secondary btn-sm"
+              >
+                <span>Pantauan Beban</span>
+                <ArrowRightIcon size={13} />
+              </Link>
+            </div>
           </section>
 
           <section className="panel" aria-labelledby="summary-heading">

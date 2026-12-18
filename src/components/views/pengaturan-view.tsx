@@ -277,6 +277,24 @@ function WorkspaceSettingsForm({
             </dd>
           </div>
         </dl>
+
+        <div className="panel-body" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+          <div className="info-callout" role="note">
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <strong style={{ color: "var(--ink-primary)" }}>
+                  Jam Tenang Notifikasi (Quiet Hours)
+                </strong>
+                <span className="badge badge-archive">Roadmap · Belum Aktif</span>
+              </div>
+              <span>
+                Saat ini OrganisasiKu tidak mengirim notifikasi push atau pengingat
+                otomatis di luar aplikasi. Preferensi jam tenang pribadi direncanakan
+                pada tahap berikutnya saat sistem pengingat tenggat otomatis tersedia.
+              </span>
+            </div>
+          </div>
+        </div>
       </section>
     </div>
   );
