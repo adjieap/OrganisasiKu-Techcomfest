@@ -2,10 +2,97 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAppSession } from "@/components/demo-provider";
 import { AlertIcon, ArrowRightIcon, BrandMarkIcon } from "@/components/icons";
 import { sanitizeRedirectPath } from "@/lib/auth/safe-redirect";
+
+function LoginIntroVideo() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [muted, setMuted] = useState(true);
+  const [volume, setVolume] = useState(1);
+
+  const soundEnabled = !muted && volume > 0;
+
+  const toggleSound = () => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const shouldMute = !video.muted && video.volume > 0;
+    if (!shouldMute && video.volume === 0) video.volume = 1;
+    video.muted = shouldMute;
+    setMuted(video.muted);
+    setVolume(video.volume);
+
+    if (!shouldMute && video.paused) {
+      void video.play().catch(() => {
+        // Native playback controls remain available if autoplay is restricted.
+      });
+    }
+  };
+
+  return (
+    <figure
+      aria-label="Video pengenalan OrganisasiKu dan SDG 3"
+      style={{ margin: "0 0 28px", minWidth: 0 }}
+    >
+      <video
+        ref={videoRef}
+        src="/videos/intro.mp4"
+        aria-label="Pengenalan fitur OrganisasiKu"
+        autoPlay
+        loop
+        muted={muted}
+        playsInline
+        controls
+        onVolumeChange={(event) => {
+          setMuted(event.currentTarget.muted);
+          setVolume(event.currentTarget.volume);
+        }}
+        style={{
+          display: "block",
+          width: "100%",
+          height: "auto",
+          aspectRatio: "16 / 9",
+          objectFit: "contain",
+          backgroundColor: "var(--bg-sidebar)",
+          border: "1px solid var(--bg-sidebar-border)",
+          borderRadius: "var(--radius-md)",
+        }}
+      >
+        Browser Anda tidak mendukung pemutaran video.
+      </video>
+      <figcaption
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          marginTop: 10,
+          fontSize: "0.8125rem",
+          color: "var(--ink-on-forest-muted)",
+        }}
+      >
+        <span>Pengenalan OrganisasiKu · 50 detik</span>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={toggleSound}
+          style={{
+            minHeight: 44,
+            backgroundColor: "transparent",
+            border: "1px solid var(--bg-sidebar-border)",
+            color: "var(--ink-on-forest)",
+            borderRadius: "var(--radius-md)",
+          }}
+        >
+          {soundEnabled ? "Matikan suara" : "Aktifkan suara"}
+        </button>
+      </figcaption>
+    </figure>
+  );
+}
 
 function LoginPageContent() {
   const router = useRouter();
@@ -77,6 +164,8 @@ function LoginPageContent() {
               <span className="brand-org">Ruang Kerja Organisasi Mahasiswa</span>
             </span>
           </div>
+
+          <LoginIntroVideo />
 
           <h1 className="auth-aside-title">
             Satu ruang kerja terstruktur untuk program kerja dan kepanitiaan.
