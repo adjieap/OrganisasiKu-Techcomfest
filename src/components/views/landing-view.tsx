@@ -314,12 +314,12 @@ interface VideoChapter {
 }
 
 const DEMO_VIDEO_CHAPTERS: readonly VideoChapter[] = [
-  { id: "ch-login", timeLabel: "0:04", seconds: 4, label: "Masuk & Sesi Aman" },
-  { id: "ch-dash", timeLabel: "0:12", seconds: 12, label: "Dashboard & Workspace" },
-  { id: "ch-keg", timeLabel: "0:21", seconds: 21, label: "Program & Kegiatan" },
-  { id: "ch-health", timeLabel: "0:29", seconds: 29, label: "Divisi & Event Health" },
-  { id: "ch-member", timeLabel: "0:40", seconds: 40, label: "Anggota & Undangan" },
-  { id: "ch-doc", timeLabel: "0:49", seconds: 49, label: "Cloud Document" },
+  { id: "ch-intro", timeLabel: "0:00", seconds: 0, label: "Pengenalan" },
+  { id: "ch-problem", timeLabel: "0:06", seconds: 6, label: "Tantangan Organisasi" },
+  { id: "ch-sdg", timeLabel: "0:14", seconds: 14, label: "Solusi SDG 3" },
+  { id: "ch-health", timeLabel: "0:22", seconds: 22, label: "Event Health" },
+  { id: "ch-workload", timeLabel: "0:30", seconds: 30, label: "Pantauan Beban Kerja" },
+  { id: "ch-doc", timeLabel: "0:38", seconds: 38, label: "Cloud Document" },
 ];
 
 function SunburstSeal({
@@ -374,7 +374,7 @@ export default function LandingView({
   const [motionReady, setMotionReady] = useState(false);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [activeChapterId, setActiveChapterId] = useState<string>(
-    DEMO_VIDEO_CHAPTERS[1]!.id
+    DEMO_VIDEO_CHAPTERS[0]!.id
   );
 
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -988,12 +988,11 @@ export default function LandingView({
                 className="lp-section-heading"
                 style={{ marginBottom: 0 }}
               >
-                Lihat Tur Fitur OrganisasiKu dalam 90 Detik
+                Lihat Pengenalan OrganisasiKu dalam 50 Detik
               </h2>
               <p className="lp-modules-intro">
-                Simak alur lengkap dari login, perpindahan multi-workspace,
-                pemantauan Event Health, undangan anggota, hingga Cloud Document
-                &amp; template administrasi.
+                Kenali OrganisasiKu sebagai solusi produktivitas dan kesejahteraan digital
+                pendukung SDG 3 melalui Event Health, pantauan beban kerja, dan Cloud Document.
               </p>
             </div>
 
@@ -1006,7 +1005,7 @@ export default function LandingView({
                     <span />
                   </span>
                   <span className="lp-video-chrome-title">
-                    OrganisasiKu · Demo Alur Fitur Lengkap (01:34)
+                    OrganisasiKu · Solusi Produktivitas &amp; SDG 3 (00:50)
                   </span>
                 </div>
                 <span className="lp-preview-pill tabular-nums">
@@ -1018,13 +1017,13 @@ export default function LandingView({
                 <video
                   ref={videoRef}
                   className="lp-video-el"
-                  src="/demo/organisasiku-feature-demo.mp4"
-                  poster="/demo/organisasiku-demo-poster.png"
+                  src="/videos/intro.mp4"
+                  poster="/videos/intro-poster.jpg"
                   controls
                   playsInline
                   preload="metadata"
                   suppressHydrationWarning
-                  aria-label="Video demonstrasi fitur lengkap aplikasi OrganisasiKu"
+                  aria-label="Video pengenalan OrganisasiKu dan SDG 3"
                   onPlay={() => setIsVideoPlaying(true)}
                   onPause={() => setIsVideoPlaying(false)}
                   onEnded={() => setIsVideoPlaying(false)}
@@ -1036,7 +1035,7 @@ export default function LandingView({
                     type="button"
                     className="lp-video-play-overlay"
                     onClick={handlePlayDemoVideo}
-                    aria-label="Putar video demo fitur OrganisasiKu"
+                    aria-label="Putar video pengenalan OrganisasiKu"
                   >
                     <span className="lp-video-play-circle" aria-hidden="true">
                       <svg
@@ -1049,7 +1048,7 @@ export default function LandingView({
                       </svg>
                     </span>
                     <span className="lp-video-play-label">
-                      Putar Video Demo Fitur (1 menit 34 detik)
+                      Putar Video Pengenalan (50 detik)
                     </span>
                   </button>
                 ) : null}
@@ -1083,8 +1082,8 @@ export default function LandingView({
 
             <div className="lp-video-foot" data-reveal="">
               <span>
-                Video tur menampilkan seluruh modul MVP aktif beserta cuplikan
-                peta jalan pengembangan lanjutan.
+                Video pengenalan ini menyoroti tiga fitur utama yang mendukung
+                produktivitas organisasi dan keseimbangan anggota.
               </span>
               <Link href="/demo" className="lp-btn-text">
                 <span>Coba Sendiri di Mode Demo Interaktif</span>
